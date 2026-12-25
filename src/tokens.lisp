@@ -1,0 +1,1 @@
+(in-package #:collab-mcp)
