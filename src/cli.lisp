@@ -126,21 +126,28 @@ kill(1) / taskkill through process-protocol:run."
         finally (return (not (sysinfo-protocol:pid-exists-p pid)))))
 
 (defun stop-command (options)
+  "Stop the server recorded in the state dir. → 0 stopped or not running, 1 up
+but no other process to signal (no pid recorded, or this process)."
   (let* ((dir (options-state-dir options))
          (status (server-status :state-dir dir))
          (pid (getf status :pid)))
     (cond ((not (eq (getf status :state) :up))
            (remove-state-files dir)
-           (format t "collab-mcp: not running~%"))
+           (format t "collab-mcp: not running~%")
+           0)
+          ((or (null pid) (= pid (sysinfo-protocol:current-pid)))
+           ;; nothing to signal: keep the state files, so status still finds it
+           (format *error-output* "collab-mcp: up on ~A, but ~:[no pid is recorded in ~A~;the recorded pid is this process~*~]; not stopped~%"
+                   (getf status :url) pid (namestring dir))
+           1)
           (t
-           (when (and pid (/= pid (sysinfo-protocol:current-pid)))
-             (send-signal pid nil)
-             (unless (wait-for-exit pid 10)
-               (send-signal pid t)
-               (wait-for-exit pid 5)))
+           (send-signal pid nil)
+           (unless (wait-for-exit pid 10)
+             (send-signal pid t)
+             (wait-for-exit pid 5))
            (remove-state-files dir)
-           (format t "collab-mcp: stopped pid ~A~%" pid)))
-    0))
+           (format t "collab-mcp: stopped pid ~A~%" pid)
+           0))))
 
 ;;; serve
 
@@ -260,9 +267,10 @@ answers, 5 the token or the protocol failed. The result JSON goes to stdout."
             (http-protocol:http-error (e) (fail 5 "~A: ~A" url e))))))))
 
 (defun main (args)
-  "Run the command line ARGS (no program name). → the exit status: 0, 2 for a
-usage error, 3 when status or call finds no server, 4 when call is refused, 5
-when call's token or protocol fails. Never quits."
+  "Run the command line ARGS (no program name). → the exit status: 0, 1 when
+stop finds a server it cannot signal, 2 for a usage error, 3 when status or
+call finds no server, 4 when call is refused, 5 when call's token or protocol
+fails. Never quits."
   (handler-case
       (multiple-value-bind (command options) (parse-command-line args)
         (ecase command

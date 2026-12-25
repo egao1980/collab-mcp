@@ -4,9 +4,9 @@ MCP server for coding agents on several machines. One always-on host keeps the r
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-Status: **0.3.0, alpha**: slice 1 shipped (`tests/`, 34 cases). Built on `collab-protocol` 0.3.1 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.2.0.
+Status: **0.3.0, alpha**: slice 1 shipped (`tests/`, 35 cases). Built on `collab-protocol` 0.3.1 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.2.0.
 
-0.3.0: a lane has one announcement per item (collab-protocol#11): `heartbeat` and `release` take `item`, `heartbeat` answers a list, `gap` lists each record. `start-server` without tokens signals `missing-tokens`; a `type-error` from an op body is no longer reported as `bad-arguments`.
+0.3.0: a lane has one announcement per item (collab-protocol#11): `heartbeat` and `release` take `item`, `heartbeat` answers a list, `gap` lists each record. `start-server` without tokens signals `missing-tokens`; a `type-error` from an op body is no longer reported as `bad-arguments`; `stop` with no recorded pid keeps the state files and returns 1.
 
 License: MIT.
 
@@ -104,7 +104,7 @@ Required arguments in bold. Integers are JSON integers.
   - `--version`: prints `collab-mcp VERSION`.
 - `serve`: records live in `--db FILE`, else in memory (lost on restart). The token file defaults to `STATE-DIR/token` and goes through `ensure-token-file`. It serves until SIGTERM or SIGINT, then calls `stop-server` and returns 0. Notes go to `--log`, never to stdout.
 - `status`: prints `collab-mcp VERSION: up on URL, pid P` and returns 0, or prints a line with `down` and returns 3.
-- `stop`: not running → prints `collab-mcp: not running` and returns 0. Else it sends SIGTERM to the recorded pid, waits up to 10 s, then SIGKILL, removes the state files and returns 0.
+- `stop`: not running → prints `collab-mcp: not running` and returns 0. Else it sends SIGTERM to the recorded pid, waits up to 10 s, then SIGKILL, removes the state files and returns 0. Up but no pid recorded (or the pid is this process): nothing is signalled or removed, the reason goes to `*error-output*`, and it returns 1.
 - `call`: calls the `collab` tool once on the server recorded in the state dir (or `--url`), with the first token of the token file (default `STATE-DIR/token`), and prints the result's `structuredContent` as one JSON line. Exit 0 done; 4 refused (a tool error such as `version-held` or `bad-arguments`, its JSON on stdout); 3 no server answers (nothing recorded, connection refused, timeout; nothing on stdout); 5 the token file or the protocol failed (401 included). Reasons go to `*error-output*`. For shell scripts that treat the server as advisory: ignore 3.
 - `(open-store &key db)` / `(close-store store)`: the store `serve` uses.
 - `(toplevel)`: entry point for a saved executable (`cl-repo bundle`): `main` on `(uiop:command-line-arguments)`, then quit with its status.
@@ -113,7 +113,7 @@ Required arguments in bold. Integers are JSON integers.
 
 ### Tests
 
-`collab-mcp/tests` (Rove), 34 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. One real loopback socket with tokens checks the principal, 401 without a token or with a wrong one, and `/health`. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
+`collab-mcp/tests` (Rove), 35 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. One real loopback socket with tokens checks the principal, 401 without a token or with a wrong one, and `/health`. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
 
 ### Decisions (locked for slice 1)
 

@@ -162,6 +162,21 @@ run stop. → (values status stdout pid-gone-p state-gone-p seconds)."
         (ok state-gone)
         (ok (<= 10 seconds 16))))))
 
+(deftest stop-without-a-recorded-pid-keeps-the-state
+  (with-temp-dir (dir "stop-no-pid")
+    (let ((server (collab-mcp:start-server (make-store) :port 0 :tokens '(("t" . "me"))
+                                                        :state-dir dir)))
+      (unwind-protect
+           (progn
+             (delete-file (merge-pathnames "server.pid" dir))
+             (multiple-value-bind (status out err) (run-main (list "stop" "--state-dir" (namestring dir)))
+               (ok (= 1 status))
+               (ok (not (search "stopped" out)))
+               (ok (search "pid" err))
+               (ok (probe-file (merge-pathnames "server.port" dir)) "state files kept")
+               (ok (eq :up (getf (collab-mcp:server-status :state-dir dir) :state)))))
+        (collab-mcp:stop-server server)))))
+
 (deftest main-reports-usage-errors
   (multiple-value-bind (status out err) (run-main '("frob"))
     (ok (= 2 status))
