@@ -57,6 +57,24 @@
     (testing "nothing was stored by a refused call"
       (ok (equalp #() (jget (ok-call "list") "announcements"))))))
 
+;;; A store whose LIST-TASKS has a bug: a TYPE-ERROR in an op body is ours,
+;;; not the caller's, so it must not come back as bad-arguments.
+(defclass broken-store (collab-protocol:collab-store) ())
+
+(defmethod collab-protocol:list-tasks ((store broken-store) &key state asker taker)
+  (declare (ignore state asker taker))
+  (error 'type-error :datum 1 :expected-type 'string))
+
+(deftest a-type-error-in-an-op-is-not-bad-arguments
+  (with-collab (:store (make-instance 'broken-store))
+    (multiple-value-bind (data error text) (collab "task-list")
+      (ok (eq t error))
+      (ok (not (equal "bad-arguments" (and (hash-table-p data) (jget data "error")))))
+      (ok (search "STRING" text))))
+  (testing "a bad version string is still bad-arguments"
+    (with-collab ()
+      (ok (tool-error-p "bad-arguments" "reserve" "repo" "r" "version" "1.x" "lane" "a")))))
+
 ;;; Hosts
 
 (deftest hello-registers-the-host

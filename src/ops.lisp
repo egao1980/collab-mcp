@@ -125,15 +125,14 @@ not given."
 
 (defun run-op (store arguments)
   "Run the op ARGUMENTS name on STORE. → the result data. Signals UNKNOWN-OP,
-BAD-ARGUMENTS (also for a protocol TYPE-ERROR) or a collab-protocol error."
+BAD-ARGUMENTS or a collab-protocol error. Arguments are checked before the
+body runs (a version string with VERSION-STRING-P), so any other error from
+the body is a bug and is not mapped to BAD-ARGUMENTS."
   (let* ((name (if arguments (gethash "op" arguments :null) :null))
          (op (find-op name)))
     (unless op
       (error 'unknown-op :op (if (or (stringp name) (realp name)) name :null)))
-    (let ((args (decode-arguments op arguments)))
-      (handler-case (funcall (op-function op) store args)
-        (type-error (e)
-          (refuse op "~A" e))))))
+    (funcall (op-function op) store (decode-arguments op arguments))))
 
 ;;; The ops, in catalog order. Each body is one protocol call plus encoding.
 

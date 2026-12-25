@@ -23,7 +23,8 @@ License: MIT.
 - Data is JSON-able in json-protocol's mapping: objects are `equal` hash tables with string keys, arrays are vectors, `:null` is null, `t` / `nil` are true / false.
 - Errors are tool errors (`isError` true), never a signalled RPC error:
   - unknown or missing op: `{"error":"unknown-op","op":<the op or null>,"message":…,"ops":[…]}`.
-  - bad arguments: `{"error":"bad-arguments","op":…,"message":…,"ops":[…]}`. That covers a missing required argument (the message names it), a wrong JSON type, a value outside its set (state, kind, outcome, topic, task state), an argument the op does not take (the message names it), a `type-error` from the protocol (a bad version string), and a `wait` timeout outside 0–300. Nothing is stored.
+  - bad arguments: `{"error":"bad-arguments","op":…,"message":…,"ops":[…]}`. That covers a missing required argument (the message names it), a wrong JSON type, a value outside its set (state, kind, outcome, topic, task state), an argument the op does not take (the message names it), a version string that fails `collab-protocol:version-string-p` (checked before the call), and a `wait` timeout outside 0–300. Nothing is stored.
+  - Any other error from an op body is a bug of ours: it is not turned into `bad-arguments`, and the MCP layer answers it as a plain tool error with the condition's text.
   - a collab-protocol condition: `{"error":"<condition type, lower case>","message":<its report>}`: `lane-not-found`, `version-held`, `version-published`, `task-not-found`, `task-already-taken`, `task-not-held`.
   - The text of both error kinds names every valid op.
 
@@ -75,7 +76,7 @@ Required arguments in bold. Integers are JSON integers.
 ### HTTP server
 
 - `(start-server store &key (host "127.0.0.1") (port *default-port*) tokens token-file state-dir allowed-hosts)` → a `collab-server`. `*default-port*` is 7392. `:port 0` picks a free port.
-- It serves `make-collab-server` with `mcp-backend-streamable-http:make-mcp-app` at `/mcp`, `:authenticate (bearer-authenticator tokens)`, on `http-server-protocol:*http-server-backend*` or else `http-server-backend-async`. TOKENS: an alist of token → principal. Without TOKENS, read from TOKEN-FILE.
+- It serves `make-collab-server` with `mcp-backend-streamable-http:make-mcp-app` at `/mcp`, `:authenticate (bearer-authenticator tokens)`, on `http-server-protocol:*http-server-backend*` or else `http-server-backend-async`. TOKENS: an alist of token → principal. Without TOKENS, read from TOKEN-FILE. Neither given: `missing-tokens` (a `collab-mcp-error`).
 - Without a token, or with a wrong one: 401. `GET /health` needs no token and answers `collab-mcp VERSION` (a trailing newline is allowed).
 - Loopback by default. `--host` and `:allowed-hosts` open it to the LAN later: the Host / Origin guard is the transport's.
 - Readers: `collab-server-host`, `collab-server-port`, `collab-server-url` (`http://HOST:PORT/mcp`). `(stop-server server)` stops it and removes its state files.
@@ -110,7 +111,7 @@ Required arguments in bold. Integers are JSON integers.
 
 ### Tests
 
-`collab-mcp/tests` (Rove), 26 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. One real loopback socket with tokens checks the principal, 401 without a token or with a wrong one, and `/health`. The token file and the command line get their own cases.
+`collab-mcp/tests` (Rove), 33 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. One real loopback socket with tokens checks the principal, 401 without a token or with a wrong one, and `/health`. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
 
 ### Decisions (locked for slice 1)
 

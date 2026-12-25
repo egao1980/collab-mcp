@@ -9,6 +9,7 @@ argument. Keeps records for agents on several machines; never runs a task.")
    ;; the HTTP server
    #:*default-port*
    #:start-server
+   #:missing-tokens
    #:stop-server
    #:collab-server
    #:collab-server-host
@@ -25,6 +26,7 @@ argument. Keeps records for agents on several machines; never runs a task.")
    ;; command line
    #:parse-command-line
    #:usage-error
+   #:collab-mcp-error
    #:main
    #:open-store
    #:close-store

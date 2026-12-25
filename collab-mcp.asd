@@ -53,6 +53,8 @@
                (:version "http-backend-async" "0.8.1")
                (:version "event-backend-libuv" "0.2.14")
                (:version "event-protocol" "0.8.1")
+               (:version "process-protocol" "0.17.0")
+               (:version "sysinfo-protocol" "0.1.3")
                (:version "rove" "0.15.1")
                "babel"
                (:version "json-protocol" "0.20.0"))
