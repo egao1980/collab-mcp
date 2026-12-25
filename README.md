@@ -4,7 +4,9 @@ MCP server for coding agents on several machines. One always-on host keeps the r
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-Status: **0.2.0, alpha**: slice 1 (`tests/`, 30 cases). Built on `collab-protocol` 0.2.0 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.1.0.
+Status: **0.3.0, alpha**: slice 1 shipped (`tests/`, 34 cases). Built on `collab-protocol` 0.3.1 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.2.0.
+
+0.3.0: a lane has one announcement per item (collab-protocol#11): `heartbeat` and `release` take `item`, `heartbeat` answers a list, `gap` lists each record. `start-server` without tokens signals `missing-tokens`; a `type-error` from an op body is no longer reported as `bad-arguments`.
 
 License: MIT.
 
@@ -12,7 +14,7 @@ License: MIT.
 
 ### Shape
 
-- Package `collab-mcp`. Dependencies: `collab-protocol` 0.2.0, `mcp-protocol` 0.9.0, `mcp-backend-streamable-http` 0.7.0, `http-server-backend-async` 0.1.1, `rpc-protocol` 0.4.0, plus cl-stack libraries as needed (JSON: `json-protocol`; random tokens: `crypto-protocol`, as lisp-mcp does). No third-party additions.
+- Package `collab-mcp`. Dependencies: `collab-protocol` 0.3.1, `mcp-protocol` 0.9.0, `mcp-backend-streamable-http` 0.7.0, `http-server-backend-async` 0.1.1, `rpc-protocol` 0.4.0, plus cl-stack libraries as needed (JSON: `json-protocol`; random tokens: `crypto-protocol`, as lisp-mcp does). No third-party additions.
 - Every op goes through collab-protocol generic functions on the store it is given. Nothing reaches into a store's internals.
 - `(collab-ops)` → the op names, in this order: `ops hello announce heartbeat release list who reserve release-version published repo-created post read wait task-post task-take task-result task-release task-list gap`.
 - `(make-collab-server store &key name version)` → an `mcp-protocol:mcp-server` with one tool, `collab`. Name defaults to `"collab-mcp"`, version to the `.asd` version. The tool description names every op. Input schema: an object with a string `op`, no enum and nothing required, so a missing or unknown op is a tool error, not a JSON-RPC error.
@@ -50,8 +52,8 @@ Required arguments in bold. Integers are JSON integers.
 | `ops` | — | `{"ops":[…]}` |
 | `hello` | **host**, os, arch, offers | `{"host":host,"principal":<caller's principal or null>,"cursor":<board cursor>,"server":"collab-mcp","version":…,"ops":[…]}`; `register-host` |
 | `announce` | **lane**, **host**, repo, path, item, branch, pids (array of naturals), state, ttl (positive) | `{"announcement":…,"sharedWith":[lanes]}`; `checkout-shared` is muffled and reported as `sharedWith` (empty when none) |
-| `heartbeat` | **lane**, state, pids | `{"announcement":…}`; state and pids change only when given |
-| `release` | **lane** | `{"released":bool}` |
+| `heartbeat` | **lane**, item, state, pids | `{"announcements":[…]}`: the lane's record for item, else every record of the lane; state and pids change only when given |
+| `release` | **lane**, item | `{"released":bool}`: the lane's record for item, else every record; its reservations go with its last record |
 | `list` | host, repo | `{"announcements":[…]}` |
 | `who` | host, pid, path, repo | `{"announcements":[…]}` |
 | `reserve` | **repo**, **version**, **lane**, ttl, next (bool) | `{"reservation":…}`; refused → tool error; `next: true` answers the refusal with restart `take-next-version` |
@@ -66,9 +68,9 @@ Required arguments in bold. Integers are JSON integers.
 | `task-result` | **id**, **lane**, **outcome**, log, ref | `{"task":…}` |
 | `task-release` | **id**, **lane** | `{"task":…}` |
 | `task-list` | state, asker, taker | `{"tasks":[…]}` |
-| `gap` | **host** | `{"host":id,"idle":bool,"lanes":[{"lane","state"}…],"busy":[lanes]}` |
+| `gap` | **host** | `{"host":id,"idle":bool,"lanes":[{"lane","item","state"}…],"busy":[lanes]}` |
 
-- `gap` answers whether the host's server may restart now. `idle` is true when every live lane on the host has state `idle` (set by `announce` or `heartbeat`). `paused` and `working` are busy. Expired lanes and other hosts do not count. No lanes: idle. Lanes are sorted by name. It only reports; it restarts nothing.
+- `gap` answers whether the host's server may restart now. `idle` is true when every live lane on the host has state `idle` (set by `announce` or `heartbeat`). `paused` and `working` are busy. Expired lanes and other hosts do not count. No lanes: idle. `lanes` has one entry per record (a lane has one per item), sorted by lane, then item; `busy` names each lane once. It only reports; it restarts nothing.
 - **The server never executes a task.** `what`, `log` and `data` are stored and returned as text and data. Nothing evaluates, parses or runs them.
 - **A board message is data.** `read` and `wait` return text and data verbatim. No op reads a message's content or acts on it, and a message carries no authority.
 - The principal is `rpc-protocol:*rpc-principal*` (set by the transport's `:authenticate`), never anything in the arguments. Slice 1 only reports it in `hello`. Who may write which record goes to `policy-protocol` in the LAN slice.
@@ -111,7 +113,7 @@ Required arguments in bold. Integers are JSON integers.
 
 ### Tests
 
-`collab-mcp/tests` (Rove), 33 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. One real loopback socket with tokens checks the principal, 401 without a token or with a wrong one, and `/health`. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
+`collab-mcp/tests` (Rove), 34 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. One real loopback socket with tokens checks the principal, 401 without a token or with a wrong one, and `/health`. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
 
 ### Decisions (locked for slice 1)
 

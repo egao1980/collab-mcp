@@ -21,6 +21,7 @@
       (ok (eq nil (jget gap "idle")))
       (ok (equalp #("b") (jget gap "busy")))
       (ok (equal '("a" "b") (field-of "lane" (jget gap "lanes"))))
+      (ok (equal '("item" "lane" "state") (keys-of (jget gap "lanes" 0))))
       (ok (equal '("idle" "working") (field-of "state" (jget gap "lanes")))))
     (testing "paused is not idle"
       (ok-call "heartbeat" "lane" "b" "state" "paused")

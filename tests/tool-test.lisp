@@ -126,7 +126,7 @@
       (ok (equal 1060 (jget a "expiresAt"))))
     (testing "heartbeat moves the expiry and sets the state"
       (setf *now* 1050)
-      (let ((a (jget (ok-call "heartbeat" "lane" "fix-1" "state" "idle") "announcement")))
+      (let ((a (jget (ok-call "heartbeat" "lane" "fix-1" "state" "idle") "announcements" 0)))
         (ok (equal 1110 (jget a "expiresAt")))
         (ok (equal "idle" (jget a "state")))
         (ok (equalp #(41 42) (jget a "pids")))))
@@ -142,13 +142,41 @@
     (testing "release"
       (ok (eq t (jget (ok-call "release" "lane" "fix-1") "released")))
       (ok (eq nil (jget (ok-call "release" "lane" "fix-1") "released")))
-      (ok (null (collab-protocol:find-announcement *store* "fix-1"))))
+      (ok (null (collab-protocol:list-announcements *store* :lane "fix-1"))))
     (testing "heartbeat of an unknown lane: lane-not-found"
       (multiple-value-bind (data error text) (collab "heartbeat" "lane" "fix-1")
         (ok (eq t error))
         (ok (equal "lane-not-found" (jget data "error")))
         (ok (search "fix-1" (jget data "message")))
         (ok (search "fix-1" text))))))
+
+(deftest a-lane-with-two-items-releases-one
+  (with-collab ()
+    (ok-call "announce" "lane" "l" "host" "mac" "item" "r#1" "repo" "r")
+    (ok-call "announce" "lane" "l" "host" "mac" "item" "s#2" "repo" "s" "ttl" 10)
+    (ok (equal '("r#1" "s#2") (field-of "item" (jget (ok-call "list") "announcements")))
+        "one record per item")
+    (testing "heartbeat with an item touches that record only"
+      (setf *now* 1005)
+      (let ((as (jget (ok-call "heartbeat" "lane" "l" "item" "s#2" "state" "idle") "announcements")))
+        (ok (equal '("s#2") (field-of "item" as)))
+        (ok (equal '(1015) (field-of "expiresAt" as))))
+      (ok (equal '("working" "idle") (field-of "state" (jget (ok-call "list") "announcements")))))
+    (testing "heartbeat without an item touches every record"
+      (ok (equal '("r#1" "s#2")
+                 (field-of "item" (jget (ok-call "heartbeat" "lane" "l") "announcements")))))
+    (testing "gap lists each record and each busy lane once"
+      (ok-call "heartbeat" "lane" "l" "item" "s#2" "state" "working")
+      (let ((gap (ok-call "gap" "host" "mac")))
+        (ok (equal '("r#1" "s#2") (field-of "item" (jget gap "lanes"))))
+        (ok (equalp #("l") (jget gap "busy")))))
+    (testing "release with an item keeps the other"
+      (ok (eq t (jget (ok-call "release" "lane" "l" "item" "r#1") "released")))
+      (ok (equal '("s#2") (field-of "item" (jget (ok-call "list") "announcements"))))
+      (ok (eq nil (jget (ok-call "release" "lane" "l" "item" "r#1") "released"))))
+    (testing "release without an item drops the rest"
+      (ok (eq t (jget (ok-call "release" "lane" "l") "released")))
+      (ok (equalp #() (jget (ok-call "list") "announcements"))))))
 
 (deftest announce-reports-a-shared-checkout
   (with-collab ()

@@ -1,10 +1,10 @@
 (defsystem "collab-mcp"
-  :version "0.2.0"
+  :version "0.3.0"
   :description "MCP server for agents on several machines: presence, version reservations, a message board and a work queue; one tool, collab"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "collab-protocol" "0.2.0")
-               (:version "collab-backend-sql" "0.1.0")
+  :depends-on ((:version "collab-protocol" "0.3.1")
+               (:version "collab-backend-sql" "0.2.0")
                (:version "mcp-protocol" "0.9.0")
                (:version "mcp-backend-streamable-http" "0.7.0")
                (:version "http-server-backend-async" "0.1.1")
@@ -45,7 +45,7 @@
 
 (defsystem "collab-mcp/tests"
   :depends-on ("collab-mcp"
-               (:version "collab-protocol" "0.2.0")
+               (:version "collab-protocol" "0.3.1")
                (:version "mcp-protocol" "0.9.0")
                (:version "rpc-backend-inprocess" "0.1.0")
                (:version "mcp-backend-streamable-http" "0.7.0")

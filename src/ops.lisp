@@ -161,13 +161,15 @@ the body is a bug and is not mapped to BAD-ARGUMENTS."
     (obj "announcement" (announcement-json a)
          "sharedWith" (coerce shared 'vector))))
 
-(define-op "heartbeat" ((lane :string :required) (state :state) (pids :naturals))
-  (obj "announcement"
-       (announcement-json
-        (apply #'collab-protocol:heartbeat store lane (pick args :state :pids)))))
+(define-op "heartbeat" ((lane :string :required) (item :string) (state :state) (pids :naturals))
+  ;; item given: that record; else every record of the lane
+  (obj "announcements"
+       (json-list #'announcement-json
+                  (apply #'collab-protocol:heartbeat store lane (pick args :item :state :pids)))))
 
-(define-op "release" ((lane :string :required))
-  (obj "released" (and (collab-protocol:release-lane store lane) t)))
+(define-op "release" ((lane :string :required) (item :string))
+  ;; item given: that record; else every record of the lane
+  (obj "released" (and (apply #'collab-protocol:release-lane store lane (pick args :item)) t)))
 
 (define-op "list" ((host :string) (repo :string))
   (obj "announcements"
@@ -255,15 +257,17 @@ the body is a bug and is not mapped to BAD-ARGUMENTS."
 
 (define-op "gap" ((host :string :required))
   ;; may HOST's server restart now? Only reports; restarts nothing
-  (let* ((lanes (sort (copy-list (collab-protocol:list-announcements store :host host))
-                      #'string< :key #'collab-protocol:announcement-lane))
-         (busy (loop for a in lanes
-                     unless (eq (collab-protocol:announcement-state a) :idle)
-                       collect (collab-protocol:announcement-lane a))))
+  (let* ((records (collab-protocol:list-announcements store :host host))
+         (busy (remove-duplicates
+                (loop for a in records
+                      unless (eq (collab-protocol:announcement-state a) :idle)
+                        collect (collab-protocol:announcement-lane a))
+                :test #'equal)))
     (obj "host" host
          "idle" (null busy)
          "lanes" (json-list (lambda (a)
                               (obj "lane" (collab-protocol:announcement-lane a)
+                                   "item" (nullable (collab-protocol:announcement-item a))
                                    "state" (enum-json (collab-protocol:announcement-state a))))
-                            lanes)
+                            records)
          "busy" (coerce busy 'vector))))
