@@ -78,7 +78,3 @@ its own."
                                                   :headers '(("Authorization" . "Bearer tok-b")))))
           (mcp-protocol:mcp-initialize *client*)
           (ok (equal "win" (jget (ok-call "hello" "host" "win") "principal"))))))))
-
-(deftest start-server-without-tokens-signals-missing-tokens
-  (ok (signals (collab-mcp:start-server (make-store) :port 0) 'collab-mcp:missing-tokens))
-  (ok (subtypep 'collab-mcp:missing-tokens 'collab-mcp:collab-mcp-error)))

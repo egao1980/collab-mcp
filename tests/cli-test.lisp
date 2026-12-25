@@ -47,14 +47,14 @@
       (collab-mcp:parse-command-line
        '("serve" "--host" "0.0.0.0" "--port" "7400" "--token-file" "/s/token"
          "--state-dir" "/s/" "--log" "/s/server.log"
-         "--allowed-host" "mac.lan" "--allowed-host" "mac.lan:7400"))
+         "--allow-host" "mac.lan" "--allow-host" "mac.lan:7400"))
     (ok (eq :serve command))
-    (ok (equal "0.0.0.0" (getf options :host)))
+    (ok (equal '("0.0.0.0") (getf options :hosts)))
     (ok (equal 7400 (getf options :port)))
     (ok (equal "/s/token" (getf options :token-file)))
     (ok (equal "/s/" (getf options :state-dir)))
     (ok (equal "/s/server.log" (getf options :log)))
-    (ok (equal '("mac.lan" "mac.lan:7400") (getf options :allowed-hosts))))
+    (ok (equal '("mac.lan" "mac.lan:7400") (getf options :allow-hosts))))
   (ok (eq :status (collab-mcp:parse-command-line '("status"))))
   (ok (eq :stop (collab-mcp:parse-command-line '("stop" "--state-dir" "/s/"))))
   (testing "usage errors"

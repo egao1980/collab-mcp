@@ -4,11 +4,13 @@
 ;;; lisp-mcp's shared server. MAIN returns an exit status and never quits.
 
 (defparameter +usage+
-  "usage: collab-mcp serve [--host H] [--port N] [--token-file F] [--state-dir D] [--db FILE] [--log F] [--allowed-host NAME]...
+  "usage: collab-mcp serve [--host ADDR]... [--allow-host NAME]... [--port N] [--token-file F] [--state-dir D] [--db FILE] [--log F]
        collab-mcp status [--state-dir D]
        collab-mcp stop [--state-dir D]
-       collab-mcp call OP [--state-dir D] [--url U] [--token-file F] [--timeout S] [key=string | key:=json]...
-       collab-mcp --version")
+       collab-mcp call OP [--url U] [--state-dir D] [--token-file F] [--timeout S] [key=string | key:=json]...
+       collab-mcp --version
+serve listens on 127.0.0.1 and each --host; no token unless --token-file.
+call's server: --url, else --state-dir's, else $COLLAB_URL, else the default state dir's.")
 
 (defparameter +commands+
   '(("serve" . :serve) ("status" . :status) ("stop" . :stop) ("call" . :call)))
@@ -18,26 +20,26 @@
 
 (defun command-spec (command)
   "The cli-protocol command of COMMAND (:SERVE, :STATUS, :STOP or :CALL)."
-  (let ((state-dir (cli-option "state-dir" :string "State directory (server.port, server.pid, token)"))
-        (token-file (cli-option "token-file" :string "Bearer tokens (default STATE-DIR/token)")))
+  (let ((state-dir (cli-option "state-dir" :string "State directory (server.port, server.pid, ...)")))
     (stack-cli:make-command
      :name (format nil "collab-mcp ~(~A~)" command)
      :version *version*
      :options
      (ecase command
        (:serve
-        (list (cli-option "host" :string "Address to listen on (default 127.0.0.1)")
+        (list (cli-option "host" :list "Another address to listen on, besides 127.0.0.1; repeatable"
+                                 :key :hosts)
+              (cli-option "allow-host" :list "Another Host / Origin name to admit (e.g. NAME.local); repeatable"
+                                       :key :allow-hosts)
               (cli-option "port" :integer "Port, 0 to 65535 (default 7392)")
-              token-file
+              (cli-option "token-file" :string "Require bearer tokens: TOKEN PRINCIPAL lines (default: no token)")
               state-dir
               (cli-option "db" :string "Keep records in this SQLite file (default: in memory)")
-              (cli-option "log" :string "Append the server's notes to FILE")
-              (cli-option "allowed-host" :list "A Host / Origin name the server accepts; repeatable"
-                                         :key :allowed-hosts)))
+              (cli-option "log" :string "Append the server's notes to FILE")))
        (:call
         (list state-dir
-              (cli-option "url" :string "The server's /mcp URL (default: from STATE-DIR)")
-              token-file
+              (cli-option "url" :string "The server's /mcp URL (default: $COLLAB_URL or the state dir's)")
+              (cli-option "token-file" :string "Send the first token of this file (default: no token)")
               (cli-option "timeout" :integer "Seconds to wait for the answer (default 30)")))
        ((:status :stop) (list state-dir))))))
 
@@ -157,7 +159,7 @@ but no other process to signal (no pid recorded, or this process)."
   (force-output stream))
 
 (defun serve-until-signal (server log)
-  "Block until SIGTERM or SIGINT, then stop SERVER."
+  "Block until SIGTERM or SIGINT, or until SERVER stops serving, then stop SERVER."
   (let* ((stop nil)
          (handler (lambda (signum) (declare (ignore signum)) (setf stop t)))
          (saved (when (process-protocol:signals-supported-p)
@@ -167,7 +169,7 @@ but no other process to signal (no pid recorded, or this process)."
     (unwind-protect
          (handler-case
              (loop until stop
-                   while (http-server-protocol:running-p (collab-server-http server))
+                   while (collab-server-running-p server)
                    do (sleep 0.5))
            (process-protocol:user-interrupt () nil))
       (loop for (name . old) in saved
@@ -190,9 +192,13 @@ CLOSE-STORE."
     (collab-backend-sql:close-store store))
   nil)
 
+(defvar *on-serve* nil
+  "NIL, or a function serve calls with the COLLAB-SERVER once it listens
+(embedding, tests). STOP-SERVER on it ends serve.")
+
 (defun serve-command (options)
   (let* ((dir (options-state-dir options))
-         (token-file (or (getf options :token-file) (merge-pathnames "token" dir)))
+         (token-file (getf options :token-file))
          (log-file (getf options :log))
          (log (if log-file
                   (open (uiop:ensure-pathname log-file :ensure-directories-exist t)
@@ -200,15 +206,22 @@ CLOSE-STORE."
                         :external-format :utf-8)
                   *error-output*)))
     (unwind-protect
-         (let* ((tokens (ensure-token-file token-file))
+         (let* ((tokens (and token-file (ensure-token-file token-file)))
                 (store (open-store :db (getf options :db))))
            (unwind-protect
                 (let ((server (apply #'start-server store
                                      :tokens tokens :state-dir dir
-                                     (pick options :host :port :allowed-hosts))))
+                                     (pick options :hosts :port :allow-hosts))))
                   (note log "collab-mcp ~A: up on ~A, pid ~A, store ~A" *version*
                         (collab-server-url server) (sysinfo-protocol:current-pid)
                         (or (getf options :db) "in memory"))
+                  (note log "collab-mcp: listening on ~{~A~^, ~} port ~D; Host names admitted besides those: ~:[none~;~:*~{~A~^, ~}~]"
+                        (collab-server-hosts server) (collab-server-port server)
+                        (getf options :allow-hosts))
+                  (if tokens
+                      (note log "collab-mcp: bearer tokens from ~A" token-file)
+                      (note log "collab-mcp: no token: anyone who can reach the port can read and write"))
+                  (when *on-serve* (funcall *on-serve* server))
                   (serve-until-signal server log)
                   0)
              (close-store store)))
@@ -229,22 +242,31 @@ CLOSE-STORE."
                        (cdr (assoc "timeout" (getf options :arguments) :test #'string=)))))
         (if (realp wait) (max 30 (+ (ceiling wait) 10)) 30))))
 
+(defun call-url (options)
+  "The /mcp URL call talks to: --url, else the server recorded in --state-dir,
+else $COLLAB_URL, else the server recorded in the default state dir."
+  (let ((env (uiop:getenv "COLLAB_URL")))
+    (cond ((getf options :url))
+          ((getf options :state-dir) (recorded-url (options-state-dir options)))
+          ((and env (plusp (length env))) env)
+          (t (recorded-url (options-state-dir options))))))
+
 (defun call-command (options)
   "Call the collab tool once. → 0 done, 4 refused (a tool error), 3 no server
 answers, 5 the token or the protocol failed. The result JSON goes to stdout."
   (let* ((dir (options-state-dir options))
-         (url (or (getf options :url) (recorded-url dir))))
+         (url (call-url options))
+         (token-file (getf options :token-file)))
     (flet ((fail (status fmt &rest args)
              (format *error-output* "collab-mcp call: ~?~%" fmt args)
              (return-from call-command status)))
       (unless url
-        (fail 3 "no server recorded in ~A" (namestring dir)))
-      (let ((token (handler-case
-                       (car (first (read-token-file
-                                    (or (getf options :token-file) (merge-pathnames "token" dir)))))
-                     (token-file-error (e) (fail 5 "~A" e))))
+        (fail 3 "no server recorded in ~A and no COLLAB_URL" (namestring dir)))
+      (let ((token (and token-file
+                        (handler-case (car (first (read-token-file token-file)))
+                          (token-file-error (e) (fail 5 "~A" e)))))
             (arguments (make-hash-table :test 'equal)))
-        (unless token
+        (when (and token-file (null token))
           (fail 5 "the token file has no token"))
         (loop for (key . value) in (getf options :arguments)
               do (setf (gethash key arguments) value))
@@ -253,7 +275,8 @@ answers, 5 the token or the protocol failed. The result JSON goes to stdout."
           (handler-case
               (let ((client (mcp-protocol:mcp-connect
                              :url url :name "collab-mcp call" :era :legacy
-                             :headers `(("Authorization" . ,(format nil "Bearer ~A" token))))))
+                             :headers (when token
+                                        `(("Authorization" . ,(format nil "Bearer ~A" token)))))))
                 (mcp-protocol:mcp-initialize client)
                 (let* ((result (mcp-protocol:call-tool client "collab" arguments
                                                        :timeout (call-timeout options)))
