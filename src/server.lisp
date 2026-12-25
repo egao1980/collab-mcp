@@ -9,15 +9,24 @@
 (defparameter +state-files+ '("server.port" "server.host" "server.pid" "server.version"))
 
 (defclass collab-server ()
-  ((host :initarg :host :reader collab-server-host)
+  ((host :initarg :host :reader collab-server-host
+         :documentation "The first address listened on: the one in the URL.")
+   (hosts :initarg :hosts :reader collab-server-hosts
+          :documentation "Every address listened on, HOST first.")
    (port :initarg :port :reader collab-server-port)
-   (http :initarg :http :reader collab-server-http
-         :documentation "The http-server-protocol server.")
+   (https :initarg :https :reader collab-server-https
+          :documentation "The http-server-protocol servers, one per address.")
    (state-dir :initarg :state-dir :initform nil :reader collab-server-state-dir))
   (:documentation "A running collab-mcp HTTP server (START-SERVER)."))
 
+(defun url-host (host)
+  "HOST as a URL or Host header names it: an IPv6 address in brackets."
+  (if (and (find #\: host) (char/= #\[ (char host 0)))
+      (format nil "[~A]" host)
+      host))
+
 (defun server-url (host port)
-  (format nil "http://~A:~D/mcp" host port))
+  (format nil "http://~A:~D/mcp" (url-host host) port))
 
 (defun collab-server-url (server)
   "http://HOST:PORT/mcp of SERVER."
@@ -31,7 +40,7 @@
   (format nil "collab-mcp ~A~%" *version*))
 
 (defun collab-app (mcp-app)
-  "MCP-APP behind GET /health, which needs no token."
+  "MCP-APP behind GET /health, which tells only the version."
   (lambda (env)
     (if (and (eq (getf env :request-method) :get)
              (equal (getf env :path-info) "/health"))
@@ -68,45 +77,68 @@
   (let ((text (read-state-file dir name)))
     (and text (parse-integer text :junk-allowed t))))
 
-(defun start-server (store &key (host "127.0.0.1") (port *default-port*) tokens token-file
-                             state-dir allowed-hosts)
-  "Serve the collab tool over STORE on HOST:PORT (0: a free port) at /mcp.
-TOKENS: an alist token → principal; without it, read from TOKEN-FILE. A
-request without a known bearer token is 401; GET /health needs none.
-ALLOWED-HOSTS goes to the transport's Host / Origin guard. STATE-DIR: write
-server.port, server.host, server.pid and server.version there. → a COLLAB-SERVER."
+(defun start-server (store &key (host "127.0.0.1") hosts (port *default-port*) tokens token-file
+                             allow-hosts state-dir)
+  "Serve the collab tool over STORE at /mcp on HOST and each of HOSTS (more
+addresses, e.g. a LAN address), all on PORT (0: a free one, then the same for
+all). Never all interfaces unless one is named.
+No token by default: every caller is anonymous, the lane and host it states
+are taken as given. TOKENS (an alist token → principal) or TOKEN-FILE turn on
+bearer tokens: without a known one a request is 401.
+The Host / Origin guard is always on: it admits localhost, 127.0.0.1, [::1],
+each address listened on and each name of ALLOW-HOSTS (\"name\" or
+\"name:port\"; without a port, PORT). GET /health is outside it and tells only
+the version. STATE-DIR: write server.port, server.host, server.pid and
+server.version there. → a COLLAB-SERVER."
   (check-type host string)
   (check-type port (integer 0 65535))
-  (let ((tokens (cond (tokens tokens)
-                      (token-file (read-token-file token-file))
-                      (t (error 'missing-tokens)))))
-    (let* ((mcp-app (apply #'mcp-backend-streamable-http:make-mcp-app
-                           (make-collab-server store)
-                           :path "/mcp"
-                           :authenticate (mcp-backend-streamable-http:bearer-authenticator tokens)
-                           ;; the transport's default ids need a secrets-protocol backend
-                           :session-id-function (lambda () (random-hex 24))
-                           (when allowed-hosts (list :allowed-hosts allowed-hosts))))
-           (http (http-server-protocol:serve
-                  (collab-app mcp-app)
-                  :host host :port port
-                  :backend (or http-server-protocol:*http-server-backend*
-                               (http-server-backend-async:make-async-backend))))
-           (server (make-instance 'collab-server
-                                  :host host
-                                  :port (http-server-protocol:server-port http)
-                                  :http http
-                                  :state-dir state-dir)))
+  (check-type hosts list)
+  (check-type allow-hosts list)
+  (let* ((tokens (cond (tokens tokens)
+                       (token-file (read-token-file token-file))))
+         (addresses (remove-duplicates (cons host hosts) :test #'string-equal :from-end t))
+         (mcp-app (apply #'mcp-backend-streamable-http:make-mcp-app
+                         (make-collab-server store)
+                         :path "/mcp"
+                         ;; the transport's default ids need a secrets-protocol backend
+                         :session-id-function (lambda () (random-hex 24))
+                         :allowed-hosts (append (mapcar #'url-host addresses) allow-hosts)
+                         (when tokens
+                           (list :authenticate
+                                 (mcp-backend-streamable-http:bearer-authenticator tokens)))))
+         (app (collab-app mcp-app))
+         (https '()))
+    (handler-bind ((error (lambda (c)
+                            (declare (ignore c))
+                            (mapc #'http-server-protocol:stop https))))
+      (dolist (address addresses)
+        (let ((http (http-server-protocol:serve
+                     app
+                     :host address :port port
+                     :backend (or http-server-protocol:*http-server-backend*
+                                  (http-server-backend-async:make-async-backend)))))
+          (push http https)
+          (setf port (http-server-protocol:server-port http)))))
+    (let ((server (make-instance 'collab-server
+                                 :host host
+                                 :hosts addresses
+                                 :port port
+                                 :https (nreverse https)
+                                 :state-dir state-dir)))
       (when state-dir
-        (write-state-files state-dir host (collab-server-port server)))
+        (write-state-files state-dir host port))
       server)))
 
 (defun stop-server (server)
-  "Stop SERVER and remove its state files. → NIL"
-  (unwind-protect (http-server-protocol:stop (collab-server-http server))
+  "Stop SERVER on every address and remove its state files. → NIL"
+  (unwind-protect (mapc #'http-server-protocol:stop (collab-server-https server))
     (when (collab-server-state-dir server)
       (remove-state-files (collab-server-state-dir server))))
   nil)
+
+(defun collab-server-running-p (server)
+  "True while every address of SERVER still serves."
+  (every #'http-server-protocol:running-p (collab-server-https server)))
 
 (defun default-state-dir ()
   "$XDG_STATE_HOME/collab-mcp/, else ~/.local/state/collab-mcp/."

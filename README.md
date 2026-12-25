@@ -1,10 +1,12 @@
 # collab-mcp
 
-MCP server for coding agents on several machines. One always-on host keeps the records; agents on other machines connect over streamable HTTP with a bearer token. One tool, `collab`, with an `op` argument: presence, version reservations, the message board and the work queue.
+MCP server for coding agents on several machines. One always-on host keeps the records; agents on other machines on the same LAN connect over streamable HTTP. No token by default (0.4.0). One tool, `collab`, with an `op` argument: presence, version reservations, the message board and the work queue.
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-Status: **0.3.0, alpha**: slice 1 shipped (`tests/`, 35 cases). Built on `collab-protocol` 0.3.1 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.2.0.
+Status: **0.4.0, alpha**: slice 1 plus the LAN slice (`tests/`, 44 cases). Built on `collab-protocol` 0.3.1 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.2.0.
+
+0.4.0: no token by default (collab-mcp#10): `serve` makes and reads no token file, `--token-file` turns tokens on. `--host ADDR` (repeatable) listens on more addresses besides 127.0.0.1, `--allow-host NAME` (repeatable, was `--allowed-host`) admits more Host names such as `NAME.local`; the Host / Origin guard is on in every mode. `call` needs no token and takes the server from `--url` or `COLLAB_URL`. `start-server` takes `:hosts` and `:allow-hosts` (was `:allowed-hosts`); `missing-tokens` is gone. Object member names from callers are no longer interned (collab-mcp#8): known names are keywords, the rest stay strings under `:extra`.
 
 0.3.0: a lane has one announcement per item (collab-protocol#11): `heartbeat` and `release` take `item`, `heartbeat` answers a list, `gap` lists each record. `start-server` without tokens signals `missing-tokens`; a `type-error` from an op body is no longer reported as `bad-arguments`; `stop` with no recorded pid keeps the state files and returns 1.
 
@@ -35,7 +37,7 @@ License: MIT.
 - Names in JSON are camelCase. A NIL string field is null.
 - Enumerations are lower-case strings: state `working idle paused`, kind `notice question warning`, outcome `pass fail`, task state `open taken done`.
 - Topics are strings: `everyone`, `repo:NAME`, `lane:NAME`, `host:ID`.
-- `offers`, `needs`, `data` in: a JSON object becomes a plist with keyword keys (name upcased), arrays become lists, null becomes NIL. Out: a plist becomes an object with lower-case keys, a keyword value a lower-case string, a list an array. `offers` and `needs` are `{}` when empty; `data` is null when absent.
+- `offers`, `needs`, `data` in: a JSON object becomes a plist. A known member name (exact lower case: `arch branch cores cpu cwd device devices disk gpu host id implementation issue item kind lane lisp lisps memory name note os path pr ref repo repos tag tags url version versions`) becomes a keyword key (`"os"` → `:os`). Every other name stays a string: those pairs go, in name order, under one key `:extra` as `("name" value …)`. No caller input ever interns a symbol, and `"os"` and `"OS"` stay apart. Arrays become lists, null becomes NIL. Out: a plist becomes an object with lower-case keys, `:extra` pairs come back under their own names, a keyword value is a lower-case string, a list an array. Needs matching (`fits-p`) compares the known keys; unknown ones match only as the whole `:extra` list. `offers` and `needs` are `{}` when empty; `data` is null when absent.
 - Records:
   - host `{"id","os","arch","offers","lastSeen"}`
   - announcement `{"lane","host","repo","path","item","branch","pids","state","expiresAt"}`
@@ -77,11 +79,12 @@ Required arguments in bold. Integers are JSON integers.
 
 ### HTTP server
 
-- `(start-server store &key (host "127.0.0.1") (port *default-port*) tokens token-file state-dir allowed-hosts)` → a `collab-server`. `*default-port*` is 7392. `:port 0` picks a free port.
-- It serves `make-collab-server` with `mcp-backend-streamable-http:make-mcp-app` at `/mcp`, `:authenticate (bearer-authenticator tokens)`, on `http-server-protocol:*http-server-backend*` or else `http-server-backend-async`. TOKENS: an alist of token → principal. Without TOKENS, read from TOKEN-FILE. Neither given: `missing-tokens` (a `collab-mcp-error`).
-- Without a token, or with a wrong one: 401. `GET /health` needs no token and answers `collab-mcp VERSION` (a trailing newline is allowed).
-- Loopback by default. `--host` and `:allowed-hosts` open it to the LAN later: the Host / Origin guard is the transport's.
-- Readers: `collab-server-host`, `collab-server-port`, `collab-server-url` (`http://HOST:PORT/mcp`). `(stop-server server)` stops it and removes its state files.
+- `(start-server store &key (host "127.0.0.1") hosts (port *default-port*) tokens token-file allow-hosts state-dir)` → a `collab-server`. `*default-port*` is 7392. `:port 0` picks a free port, then every address uses it.
+- It listens on HOST and each address in HOSTS (e.g. the LAN address), never on all interfaces unless one names them. One `http-server-protocol:serve` per address (`*http-server-backend*`, else `http-server-backend-async`), all serving `make-collab-server` through `mcp-backend-streamable-http:make-mcp-app` at `/mcp`.
+- **No token by default.** Without TOKENS or TOKEN-FILE there is no principal: every caller is anonymous, and the lane and host a caller states are taken as given. **Anyone who can reach the port can read and write every record.** Run it on loopback, or on a LAN you trust. TOKENS (an alist token → principal) or TOKEN-FILE turn on `bearer-authenticator`: then no token or a wrong one is 401.
+- The Host / Origin guard (`middleware-cors`) is on in every mode, token or not: it stops a web page in a local browser from calling the server (DNS rebinding, cross-site POSTs). It admits `localhost`, `127.0.0.1`, `[::1]`, each address listened on, and each name of ALLOW-HOSTS (`"name"` or `"name:port"`; without a port, the server's port). Anything else: 403.
+- `GET /health` is outside the guard and the token and answers `collab-mcp VERSION` (a trailing newline is allowed).
+- Readers: `collab-server-host` (the first address), `collab-server-hosts` (every address), `collab-server-port`, `collab-server-url` (`http://HOST:PORT/mcp`). `(stop-server server)` stops it and removes its state files.
 - STATE-DIR given: it writes `server.port`, `server.host`, `server.pid`, `server.version` there.
 - `(server-status &key (state-dir (default-state-dir)))` → `(:state :up :url … :pid … :version …)` or `(:state :down)`. Up means `/health` on the recorded port answers `collab-mcp …`. It brings its own HTTP client (the command line has none bound).
 - `(default-state-dir)` → `$XDG_STATE_HOME/collab-mcp/`, else `~/.local/state/collab-mcp/`: a directory pathname whose last component is `collab-mcp`.
@@ -96,16 +99,16 @@ Required arguments in bold. Integers are JSON integers.
 
 - `(main args)` → an exit status. It does not quit. ARGS has no program name. A launcher script calls it and exits with the status.
 - `(parse-command-line args)` → `(values command options)`: command `:serve`, `:status`, `:stop`, `:call` or `:version`; options a plist of the given options only (`call` adds `:op` and `:arguments`, an alist in order).
-  - `serve`: `--host H`, `--port N` (0–65535), `--token-file F`, `--state-dir D`, `--log F`, `--allowed-host NAME` (repeatable; `:allowed-hosts` is a list in order).
+  - `serve`: `--host ADDR` (repeatable; `:hosts`), `--allow-host NAME` (repeatable; `:allow-hosts`), `--port N` (0–65535), `--token-file F`, `--state-dir D`, `--log F`. Lists keep their order.
   - `status`, `stop`: `--state-dir D` only.
   - No command, an unknown command or option, a missing value, or a bad port: `usage-error`.
   - `serve --db FILE` (0.2.0): keep records in that SQLite file (`collab-backend-sql`); without it, a memory store.
   - `call OP` (0.2.0): `--state-dir D`, `--url U`, `--token-file F`, `--timeout S` (1–3600, default 30; a `wait` gets its timeout + 10), then `key=value` (a string) or `key:=json` (decoded JSON, e.g. `next:=true`, `pids:=[1,2]`) pairs.
   - `--version`: prints `collab-mcp VERSION`.
-- `serve`: records live in `--db FILE`, else in memory (lost on restart). The token file defaults to `STATE-DIR/token` and goes through `ensure-token-file`. It serves until SIGTERM or SIGINT, then calls `stop-server` and returns 0. Notes go to `--log`, never to stdout.
+- `serve`: listens on 127.0.0.1 plus each `--host`, admits each `--allow-host` name. Records live in `--db FILE`, else in memory (lost on restart). No token unless `--token-file F` (it goes through `ensure-token-file`). It serves until SIGTERM or SIGINT, then calls `stop-server` and returns 0. Notes go to `--log`, never to stdout; they name every address, the admitted names, and whether tokens are on. `*on-serve*`: NIL or a function called with the `collab-server` once it listens (embedding, tests).
 - `status`: prints `collab-mcp VERSION: up on URL, pid P` and returns 0, or prints a line with `down` and returns 3.
 - `stop`: not running → prints `collab-mcp: not running` and returns 0. Else it sends SIGTERM to the recorded pid, waits up to 10 s, then SIGKILL, removes the state files and returns 0. Up but no pid recorded (or the pid is this process): nothing is signalled or removed, the reason goes to `*error-output*`, and it returns 1.
-- `call`: calls the `collab` tool once on the server recorded in the state dir (or `--url`), with the first token of the token file (default `STATE-DIR/token`), and prints the result's `structuredContent` as one JSON line. Exit 0 done; 4 refused (a tool error such as `version-held` or `bad-arguments`, its JSON on stdout); 3 no server answers (nothing recorded, connection refused, timeout; nothing on stdout); 5 the token file or the protocol failed (401 included). Reasons go to `*error-output*`. For shell scripts that treat the server as advisory: ignore 3.
+- `call`: calls the `collab` tool once and prints the result's `structuredContent` as one JSON line. The server: `--url`, else the one recorded in `--state-dir`, else `$COLLAB_URL`, else the one recorded in the default state dir. No token unless `--token-file F` (its first token). Exit 0 done; 4 refused (a tool error such as `version-held` or `bad-arguments`, its JSON on stdout); 3 no server answers (nothing recorded, connection refused, timeout; nothing on stdout); 5 the token file or the protocol failed (401 included). Reasons go to `*error-output*`. For shell scripts that treat the server as advisory: ignore 3.
 - `(open-store &key db)` / `(close-store store)`: the store `serve` uses.
 - `(toplevel)`: entry point for a saved executable (`cl-repo bundle`): `main` on `(uiop:command-line-arguments)`, then quit with its status.
 - A usage error prints the reason and a usage line naming `serve`, `status` and `stop` to `*error-output*`, nothing to stdout, and returns 2.
@@ -113,7 +116,7 @@ Required arguments in bold. Integers are JSON integers.
 
 ### Tests
 
-`collab-mcp/tests` (Rove), 35 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. One real loopback socket with tokens checks the principal, 401 without a token or with a wrong one, and `/health`. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
+`collab-mcp/tests` (Rove), 44 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. Real loopback sockets check the no-token default, `serve` + `call` with no token, a foreign Host or Origin refused (403) with no token, a `.local` Host admitted only through `--allow-host`, a second address (`::1`) through `--host`, tokens when a token file is given (principal, 401), and `/health`. Member names from callers are checked not to be interned. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
 
 ### Decisions (locked for slice 1)
 

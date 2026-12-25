@@ -72,27 +72,34 @@
 (deftest call-talks-to-the-server-in-the-state-dir
   (with-temp-dir (dir "call")
     (let* ((token-file (write-token-file dir "sekrit" "mac"))
+           (tf (namestring token-file))
            (server (collab-mcp:start-server (make-store) :port 0 :token-file token-file
                                                          :state-dir dir))
            (sd (namestring dir)))
       (unwind-protect
            (progn
              (testing "ok: 0 and the result JSON on stdout"
-               (multiple-value-bind (status out) (run-main (list "call" "hello" "--state-dir" sd "host=mac"))
+               (multiple-value-bind (status out)
+                   (run-main (list "call" "hello" "--state-dir" sd "--token-file" tf "host=mac"))
                  (ok (= 0 status))
                  (ok (equal "mac" (jget (json-out out) "principal")))))
-             (ok (= 0 (run-main (list "call" "reserve" "--state-dir" sd
+             (ok (= 0 (run-main (list "call" "reserve" "--state-dir" sd "--token-file" tf
                                       "repo=r" "version=0.1.0" "lane=a"))))
              (testing "refused: 4 and the tool error JSON on stdout"
                (multiple-value-bind (status out)
-                   (run-main (list "call" "reserve" "--state-dir" sd
+                   (run-main (list "call" "reserve" "--state-dir" sd "--token-file" tf
                                    "repo=r" "version=0.1.0" "lane=b"))
                  (ok (= 4 status))
                  (ok (equal "version-held" (jget (json-out out) "error")))
                  (ok (search "a" (jget (json-out out) "message")))))
              (testing "bad arguments are a refusal too"
-               (ok (= 4 (run-main (list "call" "reserv" "--state-dir" sd)))))
-             (testing "wrong token: 5"
+               (ok (= 4 (run-main (list "call" "reserv" "--state-dir" sd "--token-file" tf)))))
+             (testing "no token or a wrong one, to a server that wants one: 5"
+               (multiple-value-bind (status out err)
+                   (run-main (list "call" "ops" "--state-dir" sd))
+                 (ok (= 5 status))
+                 (ok (string= "" out))
+                 (ok (search "401" err)))
                (let ((bad (merge-pathnames "bad-token" dir)))
                  (with-open-file (out bad :direction :output :if-exists :supersede)
                    (format out "nope me~%"))
@@ -103,15 +110,14 @@
                    (ok (search "401" err)))))
              (testing "--url instead of the state dir"
                (ok (= 0 (run-main (list "call" "ops" "--url" (collab-mcp:collab-server-url server)
-                                        "--token-file" (namestring token-file)))))))
+                                        "--token-file" tf))))))
         (collab-mcp:stop-server server)))
     (testing "nothing listening: 3, nothing on stdout"
       (multiple-value-bind (status out) (run-main (list "call" "ops" "--state-dir" (namestring dir)))
         (ok (= 3 status))
         (ok (string= "" out))))
     (testing "a closed port given by --url: 3"
-      (ok (= 3 (run-main (list "call" "ops" "--url" "http://127.0.0.1:9/mcp"
-                               "--token-file" (namestring (merge-pathnames "token" dir)))))))))
+      (ok (= 3 (run-main (list "call" "ops" "--url" "http://127.0.0.1:9/mcp")))))))
 
 (deftest main-prints-the-version
   (multiple-value-bind (status out) (run-main '("--version"))

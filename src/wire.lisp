@@ -42,9 +42,21 @@
                         (string= prefix string :end2 (length prefix)))
                 return (list kind (subseq string (length prefix)))))))
 
-;;; offers / needs / data. In: an object becomes a plist with keyword keys
-;;; (name upcased, sorted by name), an array a list, null NIL. Out: the reverse;
-;;; a keyword value is a lower-case string.
+;;; offers / needs / data. In: an object becomes a plist. A member name of
+;;; +KNOWN-KEYS+ (lower case, exactly) is a keyword key; every other name stays a
+;;; string, kept with its value under :EXTRA as ("name" value ...), so caller
+;;; input never interns a symbol (collab-mcp#8). Keys sorted by name; an array a
+;;; list, null NIL. Out: the reverse; a keyword value is a lower-case string.
+
+(defparameter +known-keys+
+  '(:arch :branch :cores :cpu :cwd :device :devices :disk :gpu :host :id :implementation
+    :issue :item :kind :lane :lisp :lisps :memory :name :note :os :path :pr :ref :repo
+    :repos :tag :tags :url :version :versions)
+  "Object member names that become keyword keys. Not :EXTRA.")
+
+(defun known-key (name)
+  "The keyword of +KNOWN-KEYS+ whose lower-case name is NAME, or NIL."
+  (find name +known-keys+ :key (lambda (k) (string-downcase (symbol-name k))) :test #'string=))
 
 (defun json-plain (value)
   "JSON VALUE as collab-protocol plain data."
@@ -55,11 +67,15 @@
         (t value)))
 
 (defun json-plist (object)
-  "The JSON OBJECT as a plist with keyword keys."
-  (let ((keys (sort (loop for k being the hash-keys of object collect k) #'string<)))
-    (loop for k in keys
-          collect (intern (string-upcase k) :keyword)
-          collect (json-plain (gethash k object)))))
+  "The JSON OBJECT as a plist: known names as keywords, the rest under :EXTRA."
+  (let ((known '()) (extra '()))
+    (dolist (k (sort (loop for k being the hash-keys of object collect k) #'string<))
+      (let ((value (json-plain (gethash k object)))
+            (key (known-key k)))
+        (if key
+            (setf known (list* value key known))
+            (setf extra (list* value k extra)))))
+    (append (nreverse known) (when extra (list :extra (nreverse extra))))))
 
 (defun plist-like-p (list)
   (and (consp list)
@@ -74,11 +90,20 @@
         ((keywordp value) (string-downcase (symbol-name value)))
         (t value)))
 
+(defun extra-pairs-p (value)
+  "True when VALUE is an :EXTRA list: (\"name\" value ...)."
+  (and (consp value)
+       (evenp (length value))
+       (loop for (k) on value by #'cddr always (stringp k))))
+
 (defun plist-json (plist)
-  "PLIST as a JSON object with lower-case names; NIL → {}."
+  "PLIST as a JSON object with lower-case names, the :EXTRA pairs as they came; NIL → {}."
   (let ((h (obj)))
     (loop for (k v) on plist by #'cddr
-          do (setf (gethash (string-downcase (symbol-name k)) h) (plain-json v)))
+          do (if (and (eq k :extra) (extra-pairs-p v))
+                 (loop for (name value) on v by #'cddr
+                       do (setf (gethash name h) (plain-json value)))
+                 (setf (gethash (string-downcase (symbol-name k)) h) (plain-json v))))
     h))
 
 (defun data-json (data)

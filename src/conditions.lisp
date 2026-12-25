@@ -14,12 +14,6 @@
                      (token-file-error-reason c))))
   (:documentation "A token file is missing, or a line is not TOKEN PRINCIPAL."))
 
-(define-condition missing-tokens (collab-mcp-error) ()
-  (:report (lambda (c s)
-             (declare (ignore c))
-             (format s "start-server needs :tokens or :token-file")))
-  (:documentation "START-SERVER was given neither :TOKENS nor :TOKEN-FILE."))
-
 (define-condition usage-error (collab-mcp-error)
   ((reason :initarg :reason :reader usage-error-reason))
   (:report (lambda (c s) (format s "~A" (usage-error-reason c))))
