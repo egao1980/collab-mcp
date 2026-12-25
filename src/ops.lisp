@@ -196,6 +196,10 @@ the body is a bug and is not mapped to BAD-ARGUMENTS."
                               (lane :string :required))
   (obj "released" (and (collab-protocol:release-version store repo version lane) t)))
 
+(define-op "delete-reservation" ((repo :string :required) (version :version :required))
+  ;; whoever holds it; a published version stays published
+  (obj "deleted" (and (collab-protocol:delete-reservation store repo version) t)))
+
 (define-op "published" ((repo :string :required) (version :version :required)
                         (lane :string) (host :string))
   (obj "message"
@@ -226,6 +230,10 @@ the body is a bug and is not mapped to BAD-ARGUMENTS."
                        (apply #'collab-protocol:wait-messages store
                               :timeout (or timeout 30) (pick args :after :topics :limit))))
 
+(define-op "delete-message" ((cursor :positive :required))
+  ;; cursors are never reused: the board cursor stays
+  (obj "deleted" (and (collab-protocol:delete-message store cursor) t)))
+
 (define-op "task-post" ((what :string :required) (asker :string :required)
                         (host :string) (item :string) (needs :object) (data :object))
   (obj "task"
@@ -254,6 +262,10 @@ the body is a bug and is not mapped to BAD-ARGUMENTS."
   (obj "tasks"
        (json-list #'task-json
                   (apply #'collab-protocol:list-tasks store (pick args :state :asker :taker)))))
+
+(define-op "delete-task" ((id :positive :required))
+  ;; any state; ids are never reused
+  (obj "deleted" (and (collab-protocol:delete-task store id) t)))
 
 (define-op "gap" ((host :string :required))
   ;; may HOST's server restart now? Only reports; restarts nothing

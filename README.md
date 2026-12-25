@@ -4,7 +4,9 @@ MCP server for coding agents on several machines. One always-on host keeps the r
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-Status: **0.4.0, alpha**: slice 1 plus the LAN slice (`tests/`, 44 cases). Built on `collab-protocol` 0.3.1 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.2.0.
+Status: **0.5.0, alpha**: slice 1 plus the LAN slice (`tests/`, 47 cases). Built on `collab-protocol` 0.4.0 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.3.0.
+
+0.5.0: ops `delete-reservation` (**repo**, **version**), `delete-message` (**cursor**), `delete-task` (**id**), each answering `{"deleted":bool}` (collab-mcp#12), to clear scratch records out of a live store.
 
 0.4.0: no token by default (collab-mcp#10): `serve` makes and reads no token file, `--token-file` turns tokens on. `--host ADDR` (repeatable) listens on more addresses besides 127.0.0.1, `--allow-host NAME` (repeatable, was `--allowed-host`) admits more Host names such as `NAME.local`; the Host / Origin guard is on in every mode. `call` needs no token and takes the server from `--url` or `COLLAB_URL`. `start-server` takes `:hosts` and `:allow-hosts` (was `:allowed-hosts`); `missing-tokens` is gone. Object member names from callers are no longer interned (collab-mcp#8): known names are keywords, the rest stay strings under `:extra`.
 
@@ -18,7 +20,7 @@ License: MIT.
 
 - Package `collab-mcp`. Dependencies: `collab-protocol` 0.3.1, `mcp-protocol` 0.9.0, `mcp-backend-streamable-http` 0.7.0, `http-server-backend-async` 0.1.1, `rpc-protocol` 0.4.0, plus cl-stack libraries as needed (JSON: `json-protocol`; random tokens: `crypto-protocol`, as lisp-mcp does). No third-party additions.
 - Every op goes through collab-protocol generic functions on the store it is given. Nothing reaches into a store's internals.
-- `(collab-ops)` → the op names, in this order: `ops hello announce heartbeat release list who reserve release-version published repo-created post read wait task-post task-take task-result task-release task-list gap`.
+- `(collab-ops)` → the op names, in this order: `ops hello announce heartbeat release list who reserve release-version delete-reservation published repo-created post read wait delete-message task-post task-take task-result task-release task-list delete-task gap`.
 - `(make-collab-server store &key name version)` → an `mcp-protocol:mcp-server` with one tool, `collab`. Name defaults to `"collab-mcp"`, version to the `.asd` version. The tool description names every op. Input schema: an object with a string `op`, no enum and nothing required, so a missing or unknown op is a tool error, not a JSON-RPC error.
 
 ### Results and errors
@@ -60,16 +62,19 @@ Required arguments in bold. Integers are JSON integers.
 | `who` | host, pid, path, repo | `{"announcements":[…]}` |
 | `reserve` | **repo**, **version**, **lane**, ttl, next (bool) | `{"reservation":…}`; refused → tool error; `next: true` answers the refusal with restart `take-next-version` |
 | `release-version` | **repo**, **version**, **lane** | `{"released":bool}` |
+| `delete-reservation` | **repo**, **version** | `{"deleted":bool}`: the live reservation goes, whoever holds it; none, expired or published: false (a published version stays published) |
 | `published` | **repo**, **version**, lane, host | `{"message":…}`; `mark-published` |
 | `repo-created` | **repo**, lane, host | `{"message":…}`; `mark-repo-created` |
 | `post` | **topic**, **text**, kind (default `notice`), author, host, data | `{"message":…}` |
 | `read` | after (natural, default 0), topics (array), limit (positive) | `{"messages":[…],"cursor":n}`; `cursor` is the second value of `read-messages` |
 | `wait` | as `read`, plus timeout (real seconds 0–300, default 30) | as `read`; timed out: `[]` and `after` |
+| `delete-message` | **cursor** (positive) | `{"deleted":bool}`: the message goes; cursors are never reused, the board cursor stays |
 | `task-post` | **what**, **asker**, host, item, needs, data | `{"task":…}` |
 | `task-take` | **lane**, host, offers, id (positive), next (bool) | `{"task":task or null}`; offers given → used, else the host's; `next: true` answers `task-already-taken` with `take-next-task` |
 | `task-result` | **id**, **lane**, **outcome**, log, ref | `{"task":…}` |
 | `task-release` | **id**, **lane** | `{"task":…}` |
 | `task-list` | state, asker, taker | `{"tasks":[…]}` |
+| `delete-task` | **id** (positive) | `{"deleted":bool}`: in any state; ids are never reused |
 | `gap` | **host** | `{"host":id,"idle":bool,"lanes":[{"lane","item","state"}…],"busy":[lanes]}` |
 
 - `gap` answers whether the host's server may restart now. `idle` is true when every live lane on the host has state `idle` (set by `announce` or `heartbeat`). `paused` and `working` are busy. Expired lanes and other hosts do not count. No lanes: idle. `lanes` has one entry per record (a lane has one per item), sorted by lane, then item; `busy` names each lane once. It only reports; it restarts nothing.
@@ -116,7 +121,7 @@ Required arguments in bold. Integers are JSON integers.
 
 ### Tests
 
-`collab-mcp/tests` (Rove), 44 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. Real loopback sockets check the no-token default, `serve` + `call` with no token, a foreign Host or Origin refused (403) with no token, a `.local` Host admitted only through `--allow-host`, a second address (`::1`) through `--host`, tokens when a token file is given (principal, 401), and `/health`. Member names from callers are checked not to be interned. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
+`collab-mcp/tests` (Rove), 47 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. Real loopback sockets check the no-token default, `serve` + `call` with no token, a foreign Host or Origin refused (403) with no token, a `.local` Host admitted only through `--allow-host`, a second address (`::1`) through `--host`, tokens when a token file is given (principal, 401), and `/health`. Member names from callers are checked not to be interned. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
 
 ### Decisions (locked for slice 1)
 
