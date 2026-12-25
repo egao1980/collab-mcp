@@ -4,37 +4,67 @@
 ;;; lisp-mcp's shared server. MAIN returns an exit status and never quits.
 
 (defparameter +usage+
-  "usage: collab-mcp serve [--host H] [--port N] [--token-file F] [--state-dir D] [--log F] [--allowed-host NAME]...
+  "usage: collab-mcp serve [--host H] [--port N] [--token-file F] [--state-dir D] [--db FILE] [--log F] [--allowed-host NAME]...
        collab-mcp status [--state-dir D]
-       collab-mcp stop [--state-dir D]")
+       collab-mcp stop [--state-dir D]
+       collab-mcp call OP [--state-dir D] [--url U] [--token-file F] [--timeout S] [key=string | key:=json]...
+       collab-mcp --version")
 
-(defparameter +commands+ '(("serve" . :serve) ("status" . :status) ("stop" . :stop)))
+(defparameter +commands+
+  '(("serve" . :serve) ("status" . :status) ("stop" . :stop) ("call" . :call)))
 
 (defun cli-option (name kind help &rest keys)
   (apply #'stack-cli:make-option :name name :long name :kind kind :help help keys))
 
 (defun command-spec (command)
-  "The cli-protocol command of COMMAND (:SERVE, :STATUS or :STOP)."
-  (let ((state-dir (cli-option "state-dir" :string "State directory (server.port, server.pid, token)")))
+  "The cli-protocol command of COMMAND (:SERVE, :STATUS, :STOP or :CALL)."
+  (let ((state-dir (cli-option "state-dir" :string "State directory (server.port, server.pid, token)"))
+        (token-file (cli-option "token-file" :string "Bearer tokens (default STATE-DIR/token)")))
     (stack-cli:make-command
      :name (format nil "collab-mcp ~(~A~)" command)
      :version *version*
      :options
-     (if (eq command :serve)
-         (list (cli-option "host" :string "Address to listen on (default 127.0.0.1)")
-               (cli-option "port" :integer "Port, 0 to 65535 (default 7392)")
-               (cli-option "token-file" :string "Bearer tokens (default STATE-DIR/token)")
-               state-dir
-               (cli-option "log" :string "Append the server's notes to FILE")
-               (cli-option "allowed-host" :list "A Host / Origin name the server accepts; repeatable"
-                                          :key :allowed-hosts))
-         (list state-dir)))))
+     (ecase command
+       (:serve
+        (list (cli-option "host" :string "Address to listen on (default 127.0.0.1)")
+              (cli-option "port" :integer "Port, 0 to 65535 (default 7392)")
+              token-file
+              state-dir
+              (cli-option "db" :string "Keep records in this SQLite file (default: in memory)")
+              (cli-option "log" :string "Append the server's notes to FILE")
+              (cli-option "allowed-host" :list "A Host / Origin name the server accepts; repeatable"
+                                         :key :allowed-hosts)))
+       (:call
+        (list state-dir
+              (cli-option "url" :string "The server's /mcp URL (default: from STATE-DIR)")
+              token-file
+              (cli-option "timeout" :integer "Seconds to wait for the answer (default 30)")))
+       ((:status :stop) (list state-dir))))))
+
+(defun parse-call-pair (text)
+  "KEY=VALUE → (KEY . \"VALUE\"); KEY:=JSON → (KEY . decoded JSON)."
+  (let ((eq (position #\= text)))
+    (when (or (null eq) (zerop eq) (and (= eq 1) (char= #\: (char text 0))))
+      (error 'usage-error :reason (format nil "~A is not key=value or key:=json" text)))
+    (if (char= #\: (char text (1- eq)))
+        (cons (subseq text 0 (1- eq))
+              (handler-case (json-protocol:decode (subseq text (1+ eq)))
+                (error (e)
+                  (error 'usage-error :reason (format nil "~A: not JSON (~A)" text e)))))
+        (cons (subseq text 0 eq) (subseq text (1+ eq))))))
 
 (defun parse-command-line (args)
-  "ARGS (no program name) → (values command options): COMMAND :SERVE, :STATUS
-or :STOP, OPTIONS a plist of the options given. Anything else: USAGE-ERROR."
+  "ARGS (no program name) → (values command options): COMMAND :SERVE, :STATUS,
+:STOP, :CALL or :VERSION, OPTIONS a plist of the options given. For :CALL,
+OPTIONS also has :OP and :ARGUMENTS, an alist (name . value) in order: a
+key=value pair gives a string, key:=json the decoded JSON. Anything else:
+USAGE-ERROR."
   (when (null args)
     (error 'usage-error :reason "no command"))
+  (when (member (first args) '("--version" "-V") :test #'string=)
+    (when (rest args)
+      (error 'usage-error :reason (format nil "unexpected argument ~A" (second args))))
+    (return-from parse-command-line (values :version nil)))
   (let ((command (cdr (assoc (first args) +commands+ :test #'string=))))
     (unless command
       (error 'usage-error :reason (format nil "unknown command ~A" (first args))))
@@ -42,14 +72,24 @@ or :STOP, OPTIONS a plist of the options given. Anything else: USAGE-ERROR."
         (handler-case (stack-cli:parse (command-spec command) (rest args))
           (stack-cli:cli-error (e)
             (error 'usage-error :reason (princ-to-string e))))
-      (when free
-        (error 'usage-error :reason (format nil "unexpected argument ~A" (first free))))
       (let ((given (loop for (k v) on options by #'cddr
                          when v nconc (list k v))))
         (let ((port (getf given :port)))
           (when (and port (not (typep port '(integer 0 65535))))
             (error 'usage-error :reason (format nil "--port ~A is not 0 to 65535" port))))
-        (values command given)))))
+        (let ((timeout (getf given :timeout)))
+          (when (and timeout (not (typep timeout '(integer 1 3600))))
+            (error 'usage-error :reason (format nil "--timeout ~A is not 1 to 3600" timeout))))
+        (cond ((eq command :call)
+               (when (null free)
+                 (error 'usage-error :reason "call needs an op"))
+               (values command
+                       (list* :op (first free)
+                              :arguments (mapcar #'parse-call-pair (rest free))
+                              given)))
+              (free
+               (error 'usage-error :reason (format nil "unexpected argument ~A" (first free))))
+              (t (values command given)))))))
 
 (defun options-state-dir (options)
   (let ((dir (getf options :state-dir)))
@@ -128,6 +168,21 @@ kill(1) / taskkill through process-protocol:run."
       (note log "collab-mcp: stopping")
       (stop-server server))))
 
+(defun open-store (&key db)
+  "The store serve uses: a collab-backend-sql store on the SQLite file DB, or
+without DB a memory store (records are lost on restart). Close it with
+CLOSE-STORE."
+  (if db
+      (collab-backend-sql:make-sql-store
+       :database-name (namestring (uiop:ensure-pathname db :ensure-directories-exist t)))
+      (collab-protocol:make-memory-store)))
+
+(defun close-store (store)
+  "Close a store from OPEN-STORE. → NIL"
+  (when (typep store 'collab-backend-sql:sql-store)
+    (collab-backend-sql:close-store store))
+  nil)
+
 (defun serve-command (options)
   (let* ((dir (options-state-dir options))
          (token-file (or (getf options :token-file) (merge-pathnames "token" dir)))
@@ -139,25 +194,88 @@ kill(1) / taskkill through process-protocol:run."
                   *error-output*)))
     (unwind-protect
          (let* ((tokens (ensure-token-file token-file))
-                ;; slice 1: a memory store; records are lost on restart
-                (server (apply #'start-server (collab-protocol:make-memory-store)
-                               :tokens tokens :state-dir dir
-                               (pick options :host :port :allowed-hosts))))
-           (note log "collab-mcp ~A: up on ~A, pid ~A" *version* (collab-server-url server)
-                 (sysinfo-protocol:current-pid))
-           (serve-until-signal server log)
-           0)
+                (store (open-store :db (getf options :db))))
+           (unwind-protect
+                (let ((server (apply #'start-server store
+                                     :tokens tokens :state-dir dir
+                                     (pick options :host :port :allowed-hosts))))
+                  (note log "collab-mcp ~A: up on ~A, pid ~A, store ~A" *version*
+                        (collab-server-url server) (sysinfo-protocol:current-pid)
+                        (or (getf options :db) "in memory"))
+                  (serve-until-signal server log)
+                  0)
+             (close-store store)))
       (when log-file (close log)))))
+
+(defun recorded-url (dir)
+  "The /mcp URL of the server recorded in state directory DIR, or NIL."
+  (let ((host (read-state-file dir "server.host"))
+        (port (read-state-integer dir "server.port")))
+    (and host port
+         (server-url (if (member host '("0.0.0.0" "::") :test #'string=) "127.0.0.1" host)
+                     port))))
+
+(defun call-timeout (options)
+  "--timeout, else 30 s; a wait gets its own timeout plus 10 s."
+  (or (getf options :timeout)
+      (let ((wait (and (equal (getf options :op) "wait")
+                       (cdr (assoc "timeout" (getf options :arguments) :test #'string=)))))
+        (if (realp wait) (max 30 (+ (ceiling wait) 10)) 30))))
+
+(defun call-command (options)
+  "Call the collab tool once. → 0 done, 4 refused (a tool error), 3 no server
+answers, 5 the token or the protocol failed. The result JSON goes to stdout."
+  (let* ((dir (options-state-dir options))
+         (url (or (getf options :url) (recorded-url dir))))
+    (flet ((fail (status fmt &rest args)
+             (format *error-output* "collab-mcp call: ~?~%" fmt args)
+             (return-from call-command status)))
+      (unless url
+        (fail 3 "no server recorded in ~A" (namestring dir)))
+      (let ((token (handler-case
+                       (car (first (read-token-file
+                                    (or (getf options :token-file) (merge-pathnames "token" dir)))))
+                     (token-file-error (e) (fail 5 "~A" e))))
+            (arguments (make-hash-table :test 'equal)))
+        (unless token
+          (fail 5 "the token file has no token"))
+        (loop for (key . value) in (getf options :arguments)
+              do (setf (gethash key arguments) value))
+        (setf (gethash "op" arguments) (getf options :op))
+        (with-client-http ()
+          (handler-case
+              (let ((client (mcp-protocol:mcp-connect
+                             :url url :name "collab-mcp call" :era :legacy
+                             :headers `(("Authorization" . ,(format nil "Bearer ~A" token))))))
+                (mcp-protocol:mcp-initialize client)
+                (let* ((result (mcp-protocol:call-tool client "collab" arguments
+                                                       :timeout (call-timeout options)))
+                       (data (gethash "structuredContent" result)))
+                  (write-line (json-protocol:encode (or data :null)))
+                  (if (eq (gethash "isError" result) t) 4 0)))
+            (http-protocol:http-connection-error (e) (fail 3 "~A: ~A" url e))
+            (http-protocol:http-timeout-error (e) (fail 3 "~A: ~A" url e))
+            (mcp-protocol:mcp-timeout (e) (fail 3 "~A: ~A" url e))
+            (mcp-protocol:mcp-error (e) (fail 5 "~A: ~A" url e))
+            (http-protocol:http-error (e) (fail 5 "~A: ~A" url e))))))))
 
 (defun main (args)
   "Run the command line ARGS (no program name). → the exit status: 0, 2 for a
-usage error, 3 when status finds no server. Never quits."
+usage error, 3 when status or call finds no server, 4 when call is refused, 5
+when call's token or protocol fails. Never quits."
   (handler-case
       (multiple-value-bind (command options) (parse-command-line args)
         (ecase command
+          (:version (format t "collab-mcp ~A~%" *version*) 0)
           (:serve (serve-command options))
           (:status (status-command options))
-          (:stop (stop-command options))))
+          (:stop (stop-command options))
+          (:call (call-command options))))
     (usage-error (e)
       (format *error-output* "collab-mcp: ~A~%~A~%" e +usage+)
       2)))
+
+(defun toplevel ()
+  "Entry point of a saved executable (cl-repo bundle): run MAIN on the
+program's arguments and quit with its status."
+  (uiop:quit (main (uiop:command-line-arguments)) t))

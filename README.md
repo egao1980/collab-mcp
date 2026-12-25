@@ -4,7 +4,7 @@ MCP server for coding agents on several machines. One always-on host keeps the r
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-Status: **slice 1 contract**: the brief below and failing Rove tests (`tests/`, 26 cases). Built on `collab-protocol` 0.2.0 (any store); `collab-backend-sql` comes later.
+Status: **0.2.0, alpha**: slice 1 (`tests/`, 30 cases). Built on `collab-protocol` 0.2.0 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.1.0.
 
 License: MIT.
 
@@ -92,13 +92,19 @@ Required arguments in bold. Integers are JSON integers.
 ### Command line
 
 - `(main args)` → an exit status. It does not quit. ARGS has no program name. A launcher script calls it and exits with the status.
-- `(parse-command-line args)` → `(values command options)`: command `:serve`, `:status` or `:stop`; options a plist of the given options only.
+- `(parse-command-line args)` → `(values command options)`: command `:serve`, `:status`, `:stop`, `:call` or `:version`; options a plist of the given options only (`call` adds `:op` and `:arguments`, an alist in order).
   - `serve`: `--host H`, `--port N` (0–65535), `--token-file F`, `--state-dir D`, `--log F`, `--allowed-host NAME` (repeatable; `:allowed-hosts` is a list in order).
   - `status`, `stop`: `--state-dir D` only.
   - No command, an unknown command or option, a missing value, or a bad port: `usage-error`.
-- `serve`: a memory store in this slice (records are lost on restart). The token file defaults to `STATE-DIR/token` and goes through `ensure-token-file`. It serves until SIGTERM or SIGINT, then calls `stop-server` and returns 0. Notes go to `--log`, never to stdout.
+  - `serve --db FILE` (0.2.0): keep records in that SQLite file (`collab-backend-sql`); without it, a memory store.
+  - `call OP` (0.2.0): `--state-dir D`, `--url U`, `--token-file F`, `--timeout S` (1–3600, default 30; a `wait` gets its timeout + 10), then `key=value` (a string) or `key:=json` (decoded JSON, e.g. `next:=true`, `pids:=[1,2]`) pairs.
+  - `--version`: prints `collab-mcp VERSION`.
+- `serve`: records live in `--db FILE`, else in memory (lost on restart). The token file defaults to `STATE-DIR/token` and goes through `ensure-token-file`. It serves until SIGTERM or SIGINT, then calls `stop-server` and returns 0. Notes go to `--log`, never to stdout.
 - `status`: prints `collab-mcp VERSION: up on URL, pid P` and returns 0, or prints a line with `down` and returns 3.
 - `stop`: not running → prints `collab-mcp: not running` and returns 0. Else it sends SIGTERM to the recorded pid, waits up to 10 s, then SIGKILL, removes the state files and returns 0.
+- `call`: calls the `collab` tool once on the server recorded in the state dir (or `--url`), with the first token of the token file (default `STATE-DIR/token`), and prints the result's `structuredContent` as one JSON line. Exit 0 done; 4 refused (a tool error such as `version-held` or `bad-arguments`, its JSON on stdout); 3 no server answers (nothing recorded, connection refused, timeout; nothing on stdout); 5 the token file or the protocol failed (401 included). Reasons go to `*error-output*`. For shell scripts that treat the server as advisory: ignore 3.
+- `(open-store &key db)` / `(close-store store)`: the store `serve` uses.
+- `(toplevel)`: entry point for a saved executable (`cl-repo bundle`): `main` on `(uiop:command-line-arguments)`, then quit with its status.
 - A usage error prints the reason and a usage line naming `serve`, `status` and `stop` to `*error-output*`, nothing to stdout, and returns 2.
 - Same shape as lisp-mcp's shared server mode (`lisp-mcp.sh server start|status|stop`).
 

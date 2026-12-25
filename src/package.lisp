@@ -25,4 +25,7 @@ argument. Keeps records for agents on several machines; never runs a task.")
    ;; command line
    #:parse-command-line
    #:usage-error
-   #:main))
+   #:main
+   #:open-store
+   #:close-store
+   #:toplevel))

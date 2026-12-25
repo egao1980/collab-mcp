@@ -115,19 +115,25 @@ server.port, server.host, server.pid and server.version there. → a COLLAB-SERV
         (merge-pathnames "collab-mcp/" (uiop:ensure-directory-pathname xdg))
         (merge-pathnames ".local/state/collab-mcp/" (user-homedir-pathname)))))
 
+(defmacro with-client-http (() &body body)
+  "BODY with an HTTP client of its own: http-backend-async on a fresh libuv loop."
+  (let ((eb (gensym "EB")))
+    `(let* ((,eb (event-backend-libuv:make-libuv-backend))
+            (http-backend-async:*event-backend-maker* (lambda () ,eb))
+            (event-protocol:*event-backend* ,eb))
+       (event-protocol:with-event-loop-var ((event-protocol:make-event-loop ,eb))
+         (let ((http-protocol:*http-backend* (http-backend-async:make-async-backend)))
+           ,@body)))))
+
 (defun health-check (host port)
   "The body of GET /health on HOST:PORT, with an HTTP client of its own
 (http-backend-async on a libuv loop), or NIL when nothing answers."
-  (let* ((eb (event-backend-libuv:make-libuv-backend))
-         (http-backend-async:*event-backend-maker* (lambda () eb))
-         (event-protocol:*event-backend* eb))
-    (event-protocol:with-event-loop-var ((event-protocol:make-event-loop eb))
-      (let ((http-protocol:*http-backend* (http-backend-async:make-async-backend)))
-        (handler-case
-            (let ((body (http-protocol:response-body
-                         (http:get (format nil "http://~A:~D/health" host port)))))
-              (if (stringp body) body (encoding-protocol:decode-octets body :encoding :utf-8)))
-          (http-protocol:http-error () nil))))))
+  (with-client-http ()
+    (handler-case
+        (let ((body (http-protocol:response-body
+                     (http:get (format nil "http://~A:~D/health" host port)))))
+          (if (stringp body) body (encoding-protocol:decode-octets body :encoding :utf-8)))
+      (http-protocol:http-error () nil))))
 
 (defun server-status (&key (state-dir (default-state-dir)))
   "(:STATE :UP :URL url :PID pid :VERSION version) when /health on the port
