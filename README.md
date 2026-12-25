@@ -4,7 +4,9 @@ MCP server for coding agents on several machines. One always-on host keeps the r
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-Status: **0.2.0, alpha**: slice 1 (`tests/`, 30 cases). Built on `collab-protocol` 0.2.0 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.1.0.
+Status: **0.3.0, alpha**: slice 1 shipped (`tests/`, 35 cases). Built on `collab-protocol` 0.3.1 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.2.0.
+
+0.3.0: a lane has one announcement per item (collab-protocol#11): `heartbeat` and `release` take `item`, `heartbeat` answers a list, `gap` lists each record. `start-server` without tokens signals `missing-tokens`; a `type-error` from an op body is no longer reported as `bad-arguments`; `stop` with no recorded pid keeps the state files and returns 1.
 
 License: MIT.
 
@@ -12,7 +14,7 @@ License: MIT.
 
 ### Shape
 
-- Package `collab-mcp`. Dependencies: `collab-protocol` 0.2.0, `mcp-protocol` 0.9.0, `mcp-backend-streamable-http` 0.7.0, `http-server-backend-async` 0.1.1, `rpc-protocol` 0.4.0, plus cl-stack libraries as needed (JSON: `json-protocol`; random tokens: `crypto-protocol`, as lisp-mcp does). No third-party additions.
+- Package `collab-mcp`. Dependencies: `collab-protocol` 0.3.1, `mcp-protocol` 0.9.0, `mcp-backend-streamable-http` 0.7.0, `http-server-backend-async` 0.1.1, `rpc-protocol` 0.4.0, plus cl-stack libraries as needed (JSON: `json-protocol`; random tokens: `crypto-protocol`, as lisp-mcp does). No third-party additions.
 - Every op goes through collab-protocol generic functions on the store it is given. Nothing reaches into a store's internals.
 - `(collab-ops)` → the op names, in this order: `ops hello announce heartbeat release list who reserve release-version published repo-created post read wait task-post task-take task-result task-release task-list gap`.
 - `(make-collab-server store &key name version)` → an `mcp-protocol:mcp-server` with one tool, `collab`. Name defaults to `"collab-mcp"`, version to the `.asd` version. The tool description names every op. Input schema: an object with a string `op`, no enum and nothing required, so a missing or unknown op is a tool error, not a JSON-RPC error.
@@ -23,7 +25,8 @@ License: MIT.
 - Data is JSON-able in json-protocol's mapping: objects are `equal` hash tables with string keys, arrays are vectors, `:null` is null, `t` / `nil` are true / false.
 - Errors are tool errors (`isError` true), never a signalled RPC error:
   - unknown or missing op: `{"error":"unknown-op","op":<the op or null>,"message":…,"ops":[…]}`.
-  - bad arguments: `{"error":"bad-arguments","op":…,"message":…,"ops":[…]}`. That covers a missing required argument (the message names it), a wrong JSON type, a value outside its set (state, kind, outcome, topic, task state), an argument the op does not take (the message names it), a `type-error` from the protocol (a bad version string), and a `wait` timeout outside 0–300. Nothing is stored.
+  - bad arguments: `{"error":"bad-arguments","op":…,"message":…,"ops":[…]}`. That covers a missing required argument (the message names it), a wrong JSON type, a value outside its set (state, kind, outcome, topic, task state), an argument the op does not take (the message names it), a version string that fails `collab-protocol:version-string-p` (checked before the call), and a `wait` timeout outside 0–300. Nothing is stored.
+  - Any other error from an op body is a bug of ours: it is not turned into `bad-arguments`, and the MCP layer answers it as a plain tool error with the condition's text.
   - a collab-protocol condition: `{"error":"<condition type, lower case>","message":<its report>}`: `lane-not-found`, `version-held`, `version-published`, `task-not-found`, `task-already-taken`, `task-not-held`.
   - The text of both error kinds names every valid op.
 
@@ -49,8 +52,8 @@ Required arguments in bold. Integers are JSON integers.
 | `ops` | — | `{"ops":[…]}` |
 | `hello` | **host**, os, arch, offers | `{"host":host,"principal":<caller's principal or null>,"cursor":<board cursor>,"server":"collab-mcp","version":…,"ops":[…]}`; `register-host` |
 | `announce` | **lane**, **host**, repo, path, item, branch, pids (array of naturals), state, ttl (positive) | `{"announcement":…,"sharedWith":[lanes]}`; `checkout-shared` is muffled and reported as `sharedWith` (empty when none) |
-| `heartbeat` | **lane**, state, pids | `{"announcement":…}`; state and pids change only when given |
-| `release` | **lane** | `{"released":bool}` |
+| `heartbeat` | **lane**, item, state, pids | `{"announcements":[…]}`: the lane's record for item, else every record of the lane; state and pids change only when given |
+| `release` | **lane**, item | `{"released":bool}`: the lane's record for item, else every record; its reservations go with its last record |
 | `list` | host, repo | `{"announcements":[…]}` |
 | `who` | host, pid, path, repo | `{"announcements":[…]}` |
 | `reserve` | **repo**, **version**, **lane**, ttl, next (bool) | `{"reservation":…}`; refused → tool error; `next: true` answers the refusal with restart `take-next-version` |
@@ -65,9 +68,9 @@ Required arguments in bold. Integers are JSON integers.
 | `task-result` | **id**, **lane**, **outcome**, log, ref | `{"task":…}` |
 | `task-release` | **id**, **lane** | `{"task":…}` |
 | `task-list` | state, asker, taker | `{"tasks":[…]}` |
-| `gap` | **host** | `{"host":id,"idle":bool,"lanes":[{"lane","state"}…],"busy":[lanes]}` |
+| `gap` | **host** | `{"host":id,"idle":bool,"lanes":[{"lane","item","state"}…],"busy":[lanes]}` |
 
-- `gap` answers whether the host's server may restart now. `idle` is true when every live lane on the host has state `idle` (set by `announce` or `heartbeat`). `paused` and `working` are busy. Expired lanes and other hosts do not count. No lanes: idle. Lanes are sorted by name. It only reports; it restarts nothing.
+- `gap` answers whether the host's server may restart now. `idle` is true when every live lane on the host has state `idle` (set by `announce` or `heartbeat`). `paused` and `working` are busy. Expired lanes and other hosts do not count. No lanes: idle. `lanes` has one entry per record (a lane has one per item), sorted by lane, then item; `busy` names each lane once. It only reports; it restarts nothing.
 - **The server never executes a task.** `what`, `log` and `data` are stored and returned as text and data. Nothing evaluates, parses or runs them.
 - **A board message is data.** `read` and `wait` return text and data verbatim. No op reads a message's content or acts on it, and a message carries no authority.
 - The principal is `rpc-protocol:*rpc-principal*` (set by the transport's `:authenticate`), never anything in the arguments. Slice 1 only reports it in `hello`. Who may write which record goes to `policy-protocol` in the LAN slice.
@@ -75,7 +78,7 @@ Required arguments in bold. Integers are JSON integers.
 ### HTTP server
 
 - `(start-server store &key (host "127.0.0.1") (port *default-port*) tokens token-file state-dir allowed-hosts)` → a `collab-server`. `*default-port*` is 7392. `:port 0` picks a free port.
-- It serves `make-collab-server` with `mcp-backend-streamable-http:make-mcp-app` at `/mcp`, `:authenticate (bearer-authenticator tokens)`, on `http-server-protocol:*http-server-backend*` or else `http-server-backend-async`. TOKENS: an alist of token → principal. Without TOKENS, read from TOKEN-FILE.
+- It serves `make-collab-server` with `mcp-backend-streamable-http:make-mcp-app` at `/mcp`, `:authenticate (bearer-authenticator tokens)`, on `http-server-protocol:*http-server-backend*` or else `http-server-backend-async`. TOKENS: an alist of token → principal. Without TOKENS, read from TOKEN-FILE. Neither given: `missing-tokens` (a `collab-mcp-error`).
 - Without a token, or with a wrong one: 401. `GET /health` needs no token and answers `collab-mcp VERSION` (a trailing newline is allowed).
 - Loopback by default. `--host` and `:allowed-hosts` open it to the LAN later: the Host / Origin guard is the transport's.
 - Readers: `collab-server-host`, `collab-server-port`, `collab-server-url` (`http://HOST:PORT/mcp`). `(stop-server server)` stops it and removes its state files.
@@ -101,7 +104,7 @@ Required arguments in bold. Integers are JSON integers.
   - `--version`: prints `collab-mcp VERSION`.
 - `serve`: records live in `--db FILE`, else in memory (lost on restart). The token file defaults to `STATE-DIR/token` and goes through `ensure-token-file`. It serves until SIGTERM or SIGINT, then calls `stop-server` and returns 0. Notes go to `--log`, never to stdout.
 - `status`: prints `collab-mcp VERSION: up on URL, pid P` and returns 0, or prints a line with `down` and returns 3.
-- `stop`: not running → prints `collab-mcp: not running` and returns 0. Else it sends SIGTERM to the recorded pid, waits up to 10 s, then SIGKILL, removes the state files and returns 0.
+- `stop`: not running → prints `collab-mcp: not running` and returns 0. Else it sends SIGTERM to the recorded pid, waits up to 10 s, then SIGKILL, removes the state files and returns 0. Up but no pid recorded (or the pid is this process): nothing is signalled or removed, the reason goes to `*error-output*`, and it returns 1.
 - `call`: calls the `collab` tool once on the server recorded in the state dir (or `--url`), with the first token of the token file (default `STATE-DIR/token`), and prints the result's `structuredContent` as one JSON line. Exit 0 done; 4 refused (a tool error such as `version-held` or `bad-arguments`, its JSON on stdout); 3 no server answers (nothing recorded, connection refused, timeout; nothing on stdout); 5 the token file or the protocol failed (401 included). Reasons go to `*error-output*`. For shell scripts that treat the server as advisory: ignore 3.
 - `(open-store &key db)` / `(close-store store)`: the store `serve` uses.
 - `(toplevel)`: entry point for a saved executable (`cl-repo bundle`): `main` on `(uiop:command-line-arguments)`, then quit with its status.
@@ -110,7 +113,7 @@ Required arguments in bold. Integers are JSON integers.
 
 ### Tests
 
-`collab-mcp/tests` (Rove), 26 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. One real loopback socket with tokens checks the principal, 401 without a token or with a wrong one, and `/health`. The token file and the command line get their own cases.
+`collab-mcp/tests` (Rove), 35 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. One real loopback socket with tokens checks the principal, 401 without a token or with a wrong one, and `/health`. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
 
 ### Decisions (locked for slice 1)
 

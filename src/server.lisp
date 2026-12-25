@@ -79,7 +79,7 @@ server.port, server.host, server.pid and server.version there. → a COLLAB-SERV
   (check-type port (integer 0 65535))
   (let ((tokens (cond (tokens tokens)
                       (token-file (read-token-file token-file))
-                      (t (error "start-server needs :tokens or :token-file")))))
+                      (t (error 'missing-tokens)))))
     (let* ((mcp-app (apply #'mcp-backend-streamable-http:make-mcp-app
                            (make-collab-server store)
                            :path "/mcp"

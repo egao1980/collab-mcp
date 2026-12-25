@@ -125,15 +125,14 @@ not given."
 
 (defun run-op (store arguments)
   "Run the op ARGUMENTS name on STORE. → the result data. Signals UNKNOWN-OP,
-BAD-ARGUMENTS (also for a protocol TYPE-ERROR) or a collab-protocol error."
+BAD-ARGUMENTS or a collab-protocol error. Arguments are checked before the
+body runs (a version string with VERSION-STRING-P), so any other error from
+the body is a bug and is not mapped to BAD-ARGUMENTS."
   (let* ((name (if arguments (gethash "op" arguments :null) :null))
          (op (find-op name)))
     (unless op
       (error 'unknown-op :op (if (or (stringp name) (realp name)) name :null)))
-    (let ((args (decode-arguments op arguments)))
-      (handler-case (funcall (op-function op) store args)
-        (type-error (e)
-          (refuse op "~A" e))))))
+    (funcall (op-function op) store (decode-arguments op arguments))))
 
 ;;; The ops, in catalog order. Each body is one protocol call plus encoding.
 
@@ -162,13 +161,15 @@ BAD-ARGUMENTS (also for a protocol TYPE-ERROR) or a collab-protocol error."
     (obj "announcement" (announcement-json a)
          "sharedWith" (coerce shared 'vector))))
 
-(define-op "heartbeat" ((lane :string :required) (state :state) (pids :naturals))
-  (obj "announcement"
-       (announcement-json
-        (apply #'collab-protocol:heartbeat store lane (pick args :state :pids)))))
+(define-op "heartbeat" ((lane :string :required) (item :string) (state :state) (pids :naturals))
+  ;; item given: that record; else every record of the lane
+  (obj "announcements"
+       (json-list #'announcement-json
+                  (apply #'collab-protocol:heartbeat store lane (pick args :item :state :pids)))))
 
-(define-op "release" ((lane :string :required))
-  (obj "released" (and (collab-protocol:release-lane store lane) t)))
+(define-op "release" ((lane :string :required) (item :string))
+  ;; item given: that record; else every record of the lane
+  (obj "released" (and (apply #'collab-protocol:release-lane store lane (pick args :item)) t)))
 
 (define-op "list" ((host :string) (repo :string))
   (obj "announcements"
@@ -256,15 +257,17 @@ BAD-ARGUMENTS (also for a protocol TYPE-ERROR) or a collab-protocol error."
 
 (define-op "gap" ((host :string :required))
   ;; may HOST's server restart now? Only reports; restarts nothing
-  (let* ((lanes (sort (copy-list (collab-protocol:list-announcements store :host host))
-                      #'string< :key #'collab-protocol:announcement-lane))
-         (busy (loop for a in lanes
-                     unless (eq (collab-protocol:announcement-state a) :idle)
-                       collect (collab-protocol:announcement-lane a))))
+  (let* ((records (collab-protocol:list-announcements store :host host))
+         (busy (remove-duplicates
+                (loop for a in records
+                      unless (eq (collab-protocol:announcement-state a) :idle)
+                        collect (collab-protocol:announcement-lane a))
+                :test #'equal)))
     (obj "host" host
          "idle" (null busy)
          "lanes" (json-list (lambda (a)
                               (obj "lane" (collab-protocol:announcement-lane a)
+                                   "item" (nullable (collab-protocol:announcement-item a))
                                    "state" (enum-json (collab-protocol:announcement-state a))))
-                            lanes)
+                            records)
          "busy" (coerce busy 'vector))))
