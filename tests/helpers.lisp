@@ -71,9 +71,9 @@ server on it, in-process."
 
 (defun all-ops ()
   '("ops" "hello" "announce" "heartbeat" "release" "list" "who"
-    "reserve" "release-version" "published" "repo-created"
-    "post" "read" "wait"
-    "task-post" "task-take" "task-result" "task-release" "task-list"
+    "reserve" "release-version" "delete-reservation" "published" "repo-created"
+    "post" "read" "wait" "delete-message"
+    "task-post" "task-take" "task-result" "task-release" "task-list" "delete-task"
     "gap"))
 
 (defun names-every-op-p (text)
