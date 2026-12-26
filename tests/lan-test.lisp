@@ -8,6 +8,23 @@
 
 (defun initialize-status (url &rest headers)
   "The HTTP status of an initialize POST to URL with HEADERS (pairs) added."
+  ;; Java HttpClient supplies its own Host. For explicit Host checks, send
+  ;; the fixture through the HTTP server suite's loopback client.
+  #+abcl
+  (when (assoc "Host" headers :test #'string-equal)
+    (let* ((port (parse-integer url :start (1+ (position #\: url :from-end t)) :junk-allowed t))
+           (request (with-output-to-string (out)
+                      (flet ((line (s) (write-string s out) (write-char #\Return out) (write-char #\Linefeed out)))
+                        (line "POST /mcp HTTP/1.1")
+                        (dolist (pair (append headers +json-headers+))
+                          (line (format nil "~a: ~a" (car pair) (cdr pair))))
+                        (line "Connection: close")
+                        (line (format nil "Content-Length: ~d" (length (babel:string-to-octets +initialize+ :encoding :utf-8))))
+                        (line "")
+                        (write-string +initialize+ out))))
+           (reply (http-server-protocol/tests/raw:raw-exchange port request)))
+      (return-from initialize-status
+        (parse-integer reply :start (1+ (position #\Space reply)) :junk-allowed t))))
   (http-status :post url :headers (append headers +json-headers+) :body +initialize+))
 
 (deftest no-token-by-default
