@@ -113,10 +113,13 @@ USAGE-ERROR."
 
 (defun wait-for-exit (pid seconds)
   "True when PID is gone within SECONDS."
-  (loop repeat (* 10 seconds)
+  ;; Probing a PID and scheduling the next poll both cost time.
+  (loop with deadline = (+ (get-internal-real-time)
+                           (* seconds internal-time-units-per-second))
         unless (process-protocol:pid-alive-p pid) return t
-        do (sleep 0.1)
-        finally (return (not (process-protocol:pid-alive-p pid)))))
+        do (let ((left (- deadline (get-internal-real-time))))
+             (when (<= left 0) (return nil))
+             (sleep (min 1/10 (/ left internal-time-units-per-second))))))
 
 (defun stop-command (options)
   "Stop the server recorded in the state dir. → 0 stopped or not running, 1 up
