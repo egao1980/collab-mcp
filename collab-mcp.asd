@@ -1,5 +1,5 @@
 (defsystem "collab-mcp"
-  :version "0.5.0"
+  :version "0.5.1"
   :description "MCP server for agents on several machines: presence, version reservations, a message board and a work queue; one tool, collab"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -7,12 +7,13 @@
                (:version "collab-backend-sql" "0.3.0")
                (:version "mcp-protocol" "0.9.0")
                (:version "mcp-backend-streamable-http" "0.7.0")
-               (:version "http-server-backend-async" "0.1.1")
+               (:version "http-server-backend-async" "0.3.1")
                (:version "rpc-protocol" "0.4.0")
                (:version "http-server-protocol" "0.10.0")
                ;; server-status brings its own client: the stack's HTTP on libuv
                (:version "http-protocol" "0.13.0")
                (:version "http-backend-async" "0.8.1")
+               (:feature :abcl "http-backend-java")
                (:version "event-backend-libuv" "0.2.14")
                (:version "event-protocol" "0.8.1")
                (:version "json-protocol" "0.20.0")
@@ -21,7 +22,7 @@
                "cl-stack-ssl"
                (:version "encoding-protocol" "0.20.1")
                ;; serve / stop: signals, pids, kill
-               (:version "process-protocol" "0.17.0")
+               (:version "process-protocol" "0.18.0")
                (:version "sysinfo-protocol" "0.1.3")
                (:feature :darwin "sysinfo-backend-darwin")
                (:feature :linux "sysinfo-backend-linux")
@@ -51,9 +52,10 @@
                (:version "mcp-backend-streamable-http" "0.7.0")
                (:version "http-protocol" "0.13.0")
                (:version "http-backend-async" "0.8.1")
+               (:feature :abcl "http-server-backend-async/tests")
                (:version "event-backend-libuv" "0.2.14")
                (:version "event-protocol" "0.8.1")
-               (:version "process-protocol" "0.17.0")
+               (:version "process-protocol" "0.18.0")
                (:version "sysinfo-protocol" "0.1.3")
                (:version "concurrency-protocol" "0.2.0")
                (:version "rove" "0.15.1")

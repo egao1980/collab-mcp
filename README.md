@@ -4,7 +4,9 @@ MCP server for coding agents on several machines. One always-on host keeps the r
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-Status: **0.5.0, alpha**: slice 1 plus the LAN slice (`tests/`, 47 cases). Built on `collab-protocol` 0.4.0 (any store); `serve --db` keeps records in SQLite through `collab-backend-sql` 0.3.0.
+**0.5.1, alpha** includes the LAN support and 47 test cases. It uses `collab-protocol` 0.4.0 with any store. The `serve --db` command keeps records in SQLite through `collab-backend-sql` 0.3.0.
+
+On ABCL the HTTP client uses `http-backend-java`. On Windows the database accepts native drive paths. The stop command now signals the server through `process-protocol` and retains its state files if the process fails to exit.
 
 0.5.0: ops `delete-reservation` (**repo**, **version**), `delete-message` (**cursor**), `delete-task` (**id**), each answering `{"deleted":bool}` (collab-mcp#12), to clear scratch records out of a live store.
 
@@ -18,7 +20,7 @@ License: MIT.
 
 ### Shape
 
-- Package `collab-mcp`. Dependencies: `collab-protocol` 0.3.1, `mcp-protocol` 0.9.0, `mcp-backend-streamable-http` 0.7.0, `http-server-backend-async` 0.1.1, `rpc-protocol` 0.4.0, plus cl-stack libraries as needed (JSON: `json-protocol`; random tokens: `crypto-protocol`, as lisp-mcp does). No third-party additions.
+- The `collab-mcp` package uses `collab-protocol` 0.4.0, `mcp-protocol` 0.9.0, `mcp-backend-streamable-http` 0.7.0, `http-server-backend-async` 0.3.1 and `rpc-protocol` 0.4.0. See `collab-mcp.asd` for the full dependency list.
 - Every op goes through collab-protocol generic functions on the store it is given. Nothing reaches into a store's internals.
 - `(collab-ops)` → the op names, in this order: `ops hello announce heartbeat release list who reserve release-version delete-reservation published repo-created post read wait delete-message task-post task-take task-result task-release task-list delete-task gap`.
 - `(make-collab-server store &key name version)` → an `mcp-protocol:mcp-server` with one tool, `collab`. Name defaults to `"collab-mcp"`, version to the `.asd` version. The tool description names every op. Input schema: an object with a string `op`, no enum and nothing required, so a missing or unknown op is a tool error, not a JSON-RPC error.

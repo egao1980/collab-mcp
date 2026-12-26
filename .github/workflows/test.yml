@@ -19,3 +19,4 @@ jobs:
       packages: read
     with:
       lisp: ${{ matrix.lisp }}
+      extra-with: ${{ matrix.lisp == 'abcl-bin' && 'http-backend-java' || '' }}

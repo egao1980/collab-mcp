@@ -111,21 +111,15 @@ USAGE-ERROR."
 
 ;;; stop
 
-(defun send-signal (pid force)
-  "Ask process PID to end (SIGTERM), or with FORCE kill it (SIGKILL). → the
-exit code. process-protocol signals only its own children, so this runs
-kill(1) / taskkill through process-protocol:run."
-  (process-protocol:run
-   (if (process-protocol:windows-p)
-       (append (list "taskkill" "/PID" (princ-to-string pid)) (when force (list "/F")))
-       (list "kill" (if force "-KILL" "-TERM") (princ-to-string pid)))))
-
 (defun wait-for-exit (pid seconds)
   "True when PID is gone within SECONDS."
-  (loop repeat (* 10 seconds)
-        unless (sysinfo-protocol:pid-exists-p pid) return t
-        do (sleep 0.1)
-        finally (return (not (sysinfo-protocol:pid-exists-p pid)))))
+  ;; Probing a PID and scheduling the next poll both cost time.
+  (loop with deadline = (+ (get-internal-real-time)
+                           (* seconds internal-time-units-per-second))
+        unless (process-protocol:pid-alive-p pid) return t
+        do (let ((left (- deadline (get-internal-real-time))))
+             (when (<= left 0) (return nil))
+             (sleep (min 1/10 (/ left internal-time-units-per-second))))))
 
 (defun stop-command (options)
   "Stop the server recorded in the state dir. → 0 stopped or not running, 1 up
@@ -143,10 +137,13 @@ but no other process to signal (no pid recorded, or this process)."
                    (getf status :url) pid (namestring dir))
            1)
           (t
-           (send-signal pid nil)
-           (unless (wait-for-exit pid 10)
-             (send-signal pid t)
-             (wait-for-exit pid 5))
+           (when (and (process-protocol:pid-alive-p pid)
+                      (process-protocol:signal-pid pid :term)
+                      (not (wait-for-exit pid 10))
+                      (process-protocol:signal-pid pid :kill)
+                      (not (wait-for-exit pid 5)))
+             (format *error-output* "collab-mcp: pid ~D did not exit~%" pid)
+             (return-from stop-command 1))
            (remove-state-files dir)
            (format t "collab-mcp: stopped pid ~A~%" pid)
            0))))
@@ -183,7 +180,11 @@ without DB a memory store (records are lost on restart). Close it with
 CLOSE-STORE."
   (if db
       (collab-backend-sql:make-sql-store
-       :database-name (namestring (uiop:ensure-pathname db :ensure-directories-exist t)))
+       :database-name (let ((path (etypecase db
+                                    (pathname db)
+                                    (string (uiop:parse-native-namestring db)))))
+                        (ensure-directories-exist path)
+                        (uiop:native-namestring path)))
       (collab-protocol:make-memory-store)))
 
 (defun close-store (store)

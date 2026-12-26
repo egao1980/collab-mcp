@@ -111,42 +111,43 @@
       (ok (eq :down (getf (collab-mcp:server-status :state-dir dir) :state)))
       (ok (null (probe-file (merge-pathnames "server.port" dir)))))))
 
-(defun spawn-detached (script)
-  "Start SCRIPT (sh) in the background, detached from this image. → its pid."
-  (parse-integer
-   (second (multiple-value-list
-            (process-protocol:run
-             (list "sh" "-c" (format nil "~A >/dev/null 2>&1 </dev/null & echo $!" script))
-             :output :string)))
-   :junk-allowed t))
-
-(defun stop-recorded-process (script)
-  "Serve with a state dir, record SCRIPT's process as the server's pid and
-run stop. → (values status stdout pid-gone-p state-gone-p seconds)."
+(defun stop-recorded-process (ignore-term)
+  "Stop a separate child once its TERM disposition is set. Reap it ourselves
+so a container without an init process never retains a zombie."
   (with-temp-dir (dir "stop")
-    (let ((pid (spawn-detached script))
-          (server (collab-mcp:start-server (make-store) :port 0 :tokens '(("t" . "me"))
-                                                        :state-dir dir)))
+    (let* ((script (if ignore-term "trap '' TERM; echo ready; exec sleep 60"
+                       "echo ready; exec sleep 60"))
+           (child (process-protocol:launch (list "sh" "-c" script)
+                                           :input :inherit :output :stream :error-output :inherit))
+           (pid (process-protocol:pid child))
+           (reaper (concurrency-protocol:make-thread (lambda () (process-protocol:wait child))))
+           (server nil))
       (unwind-protect
            (progn
+             (with-open-stream (out (process-protocol:stdout child))
+               (unless (equal "ready" (read-line out nil))
+                 (error "Test process exited before startup")))
+             (setf server (collab-mcp:start-server (make-store) :port 0 :tokens '(("t" . "me"))
+                                                                :state-dir dir))
              (with-open-file (out (merge-pathnames "server.pid" dir) :direction :output
                                                                      :if-exists :supersede)
                (format out "~D~%" pid))
              (let ((start (get-internal-real-time)))
                (multiple-value-bind (status out) (run-main (list "stop" "--state-dir" (namestring dir)))
                  (values status out
-                         (not (sysinfo-protocol:pid-exists-p pid))
+                         (not (process-protocol:pid-alive-p pid))
                          (null (probe-file (merge-pathnames "server.port" dir)))
                          (/ (- (get-internal-real-time) start) internal-time-units-per-second)))))
-        (when (sysinfo-protocol:pid-exists-p pid)
-          (process-protocol:run (list "kill" "-KILL" (princ-to-string pid))))
-        (collab-mcp:stop-server server)))))
+        (when (process-protocol:pid-alive-p pid)
+          (process-protocol:kill child :force t))
+        (concurrency-protocol:join-thread reaper)
+        (when server (collab-mcp:stop-server server))))))
 
 (deftest stop-ends-a-separate-process
   (if (process-protocol:windows-p)
-      (skip "needs sh and kill(1)")
+      (skip "needs POSIX sh and signals")
       (testing "TERM: the process ends at once"
-        (multiple-value-bind (status out gone state-gone seconds) (stop-recorded-process "sleep 60")
+        (multiple-value-bind (status out gone state-gone seconds) (stop-recorded-process nil)
           (ok (= 0 status))
           (ok (search "stopped" out))
           (ok gone)
@@ -155,7 +156,7 @@ run stop. → (values status stdout pid-gone-p state-gone-p seconds)."
   (unless (process-protocol:windows-p)
     (testing "TERM ignored: KILL after 10 s"
       (multiple-value-bind (status out gone state-gone seconds)
-          (stop-recorded-process "(trap '' TERM; exec sleep 60)")
+          (stop-recorded-process t)
         (ok (= 0 status))
         (ok (search "stopped" out))
         (ok gone)

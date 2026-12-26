@@ -148,7 +148,11 @@ server.version there. → a COLLAB-SERVER."
         (merge-pathnames ".local/state/collab-mcp/" (user-homedir-pathname)))))
 
 (defmacro with-client-http (() &body body)
-  "BODY with an HTTP client of its own: http-backend-async on a fresh libuv loop."
+  "Use Java HTTP on ABCL and a fresh libuv client loop elsewhere."
+  #+abcl
+  `(let ((http-protocol:*http-backend* (http-backend-java:make-java-backend)))
+     ,@body)
+  #-abcl
   (let ((eb (gensym "EB")))
     `(let* ((,eb (event-backend-libuv:make-libuv-backend))
             (http-backend-async:*event-backend-maker* (lambda () ,eb))

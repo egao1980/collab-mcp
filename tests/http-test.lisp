@@ -3,8 +3,11 @@
 ;;; One real socket: streamable HTTP on loopback with a bearer token.
 
 (defmacro with-async-http (() &body body)
-  "BODY with http-protocol's client on http-backend-async, on a libuv loop of
-its own."
+  "Use Java HTTP on ABCL and a fresh libuv client loop elsewhere."
+  #+abcl
+  `(let ((http-protocol:*http-backend* (http-backend-java:make-java-backend)))
+     ,@body)
+  #-abcl
   (let ((eb (gensym "EB")))
     `(let* ((,eb (event-backend-libuv:make-libuv-backend))
             (http-backend-async:*event-backend-maker* (lambda () ,eb))
