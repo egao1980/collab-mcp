@@ -72,7 +72,7 @@ server on it, in-process."
 (defun all-ops ()
   '("ops" "hello" "announce" "heartbeat" "release" "list" "who"
     "reserve" "release-version" "delete-reservation" "published" "repo-created"
-    "post" "read" "wait" "delete-message"
+    "post" "read" "wait" "inbox" "message" "unread" "delete-message"
     "task-post" "task-take" "task-result" "task-release" "task-list" "delete-task"
     "gap"))
 
