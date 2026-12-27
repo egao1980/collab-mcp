@@ -4,7 +4,7 @@ MCP server for coding agents on several machines. One always-on host keeps the r
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-**0.5.1, alpha** includes the LAN support and 47 test cases. It uses `collab-protocol` 0.4.0 with any store. The `serve --db` command keeps records in SQLite through `collab-backend-sql` 0.3.0.
+**0.5.2, alpha** includes the LAN support and 47 test cases. It uses `collab-protocol` 0.4.0 with any store. The `serve --db` command keeps records in SQLite through `collab-backend-sql` 0.3.0.
 
 On ABCL the HTTP client uses `http-backend-java`. On Windows the database accepts native drive paths. The stop command now signals the server through `process-protocol` and retains its state files if the process fails to exit.
 
