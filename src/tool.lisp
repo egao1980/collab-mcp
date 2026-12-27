@@ -5,15 +5,18 @@
 
 (defun tool-data-result (data &key error)
   "A tool result: DATA as structuredContent plus one text content with DATA as
-JSON. An error's text also names every valid op."
-  (let* ((json (json-protocol:encode data))
-         (text (if error
-                   (format nil "~A~%Valid ops: ~{~A~^ ~}" json (collab-ops))
-                   json))
-         (result (mcp-protocol:tool-result (list (mcp-protocol:make-text-content text))
-                                           :is-error error)))
-    (setf (gethash "structuredContent" result) data)
-    result))
+JSON. A string is a reading for the agent: text content only. An error's text also
+names every valid op."
+  (if (stringp data)
+      (mcp-protocol:tool-result (list (mcp-protocol:make-text-content data)))
+      (let* ((json (json-protocol:encode data))
+             (text (if error
+                       (format nil "~A~%Valid ops: ~{~A~^ ~}" json (collab-ops))
+                       json))
+             (result (mcp-protocol:tool-result (list (mcp-protocol:make-text-content text))
+                                               :is-error error)))
+        (setf (gethash "structuredContent" result) data)
+        result)))
 
 (defun call-error-data (kind condition)
   (obj "error" kind
@@ -37,6 +40,9 @@ call or a collab-protocol condition."
 (defun tool-description ()
   (format nil "Presence, version reservations, a message board and a work queue for agents ~
 on several machines. Pass op, one of: ~{~A~^, ~}; {\"op\":\"ops\"} lists them. ~
+Read your messages with inbox (lane, host, repos). Write with post (topic lane:NAME, ~
+host:ID, repo:NAME or everyone; text; kind notice, question or warning; author, host), ~
+answer with post (reply-to, text, author, host). ~
 An unknown op or argument is a tool error that lists the ops. The server runs ~
 nothing: task text, logs and messages are data." (collab-ops)))
 

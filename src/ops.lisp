@@ -86,12 +86,16 @@ arguments only, for PICK. STORE is the store."
       (:naturals (if (and (vectorp value) (not (stringp value)) (every #'natural-p value))
                      (coerce value 'list)
                      (bad "an array of natural numbers")))
+      (:strings (if (and (vectorp value) (not (stringp value)) (every #'stringp value))
+                    (coerce value 'list)
+                    (bad "an array of strings")))
+      (:limit (if (typep value '(integer 1 20)) value (bad "an integer from 1 to 20")))
       (:object (if (hash-table-p value) (json-plist value) (bad "an object")))
       (:version (if (collab-protocol:version-string-p value)
                     value
                     (bad "a version string such as 1.2.0")))
       (:state (one-of '(:working :idle :paused)))
-      (:kind (one-of '(:notice :question :warning)))
+      (:kind (one-of '(:notice :question :answer :warning)))
       (:outcome (one-of '(:pass :fail)))
       (:task-state (one-of '(:open :taken :done)))
       (:topic (or (topic-value value)
@@ -211,12 +215,31 @@ the body is a bug and is not mapped to BAD-ARGUMENTS."
        (message-json
         (apply #'collab-protocol:mark-repo-created store repo (pick args :lane :host)))))
 
-(define-op "post" ((topic :topic :required) (text :string :required) (kind :kind)
-                   (author :string) (host :string) (data :object))
-  (obj "message"
-       (message-json
-        (apply #'collab-protocol:post-message store topic (or kind :notice) text
-               (pick args :author :host :data)))))
+(define-op "post" ((topic :topic) (text :string :required) (kind :kind)
+                   (author :string) (host :string) (data :object)
+                   (reply-to :positive) (key :string) (ttl :positive))
+  ;; a reply goes to the author of the message, and answers it when it is a question
+  (let* ((original (and reply-to
+                        (or (collab-protocol:find-message store reply-to)
+                            (error 'collab-protocol:message-not-found :cursor reply-to))))
+         (kind (or kind
+                   (if (and original (eq :question (collab-protocol:message-kind original)))
+                       :answer
+                       :notice)))
+         (topic (or topic
+                    (and original
+                         (if (collab-protocol:message-author original)
+                             (list :lane (collab-protocol:message-author original))
+                             (collab-protocol:message-topic original))))))
+    (unless topic
+      (refuse (find-op "post") "missing argument topic (only a reply can do without it)"))
+    (when (and (eq kind :answer) (null reply-to))
+      (refuse (find-op "post") "an answer needs reply-to, the cursor of the question"))
+    (obj "message"
+         (message-json
+          (apply #'collab-protocol:post-message store topic kind text
+                 :ttl (or ttl (and (eq kind :warning) +warning-ttl+))
+                 (pick args :author :host :data :reply-to :key))))))
 
 (defun messages-json (messages cursor)
   (obj "messages" (json-list #'message-json messages) "cursor" cursor))
@@ -229,6 +252,23 @@ the body is a bug and is not mapped to BAD-ARGUMENTS."
   (multiple-value-call #'messages-json
                        (apply #'collab-protocol:wait-messages store
                               :timeout (or timeout 30) (pick args :after :topics :limit))))
+
+(define-op "inbox" ((lane :string :required) (host :string :required) (repos :strings)
+                    (limit :limit) (peek :boolean) (json :boolean))
+  (let ((inbox (apply #'collab-protocol:read-inbox store lane host
+                      (pick args :repos :limit :peek))))
+    (if json
+        (inbox-json inbox)
+        (inbox-text inbox lane host (collab-protocol:store-now store)))))
+
+(define-op "message" ((cursor :positive :required))
+  (let ((message (or (collab-protocol:find-message store cursor)
+                     (error 'collab-protocol:message-not-found :cursor cursor))))
+    (message-text message (collab-protocol:message-readings store cursor)
+                  (collab-protocol:store-now store))))
+
+(define-op "unread" ((host :string :required))
+  (unread-text store host (collab-protocol:store-now store)))
 
 (define-op "delete-message" ((cursor :positive :required))
   ;; cursors are never reused: the board cursor stays

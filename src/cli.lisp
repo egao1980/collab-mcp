@@ -282,7 +282,10 @@ answers, 5 the token or the protocol failed. The result JSON goes to stdout."
                 (let* ((result (mcp-protocol:call-tool client "collab" arguments
                                                        :timeout (call-timeout options)))
                        (data (gethash "structuredContent" result)))
-                  (write-line (json-protocol:encode (or data :null)))
+                  (write-line (if data
+                                  (json-protocol:encode data)
+                                  ;; a reading: text only
+                                  (gethash "text" (elt (gethash "content" result) 0))))
                   (if (eq (gethash "isError" result) t) 4 0)))
             (http-protocol:http-connection-error (e) (fail 3 "~A: ~A" url e))
             (http-protocol:http-timeout-error (e) (fail 3 "~A: ~A" url e))
