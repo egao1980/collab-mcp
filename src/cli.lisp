@@ -287,7 +287,10 @@ answers, 5 the token or the protocol failed. The result JSON goes to stdout."
             (http-protocol:http-connection-error (e) (fail 3 "~A: ~A" url e))
             (http-protocol:http-timeout-error (e) (fail 3 "~A: ~A" url e))
             (mcp-protocol:mcp-timeout (e) (fail 3 "~A: ~A" url e))
-            (mcp-protocol:mcp-error (e) (fail 5 "~A: ~A" url e))
+            (mcp-protocol:mcp-error (e)
+              ;; mcp-protocol 0.13 reports a failed connection as an mcp-error too
+              (fail (if (typep (mcp-protocol:mcp-error-cause e) 'rpc-protocol:rpc-transport-error) 3 5)
+                    "~A: ~A" url e))
             (http-protocol:http-error (e) (fail 5 "~A: ~A" url e))))))))
 
 (defun main (args)

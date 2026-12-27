@@ -1,5 +1,5 @@
 (defsystem "collab-mcp"
-  :version "0.5.1"
+  :version "0.5.2"
   :description "MCP server for agents on several machines: presence, version reservations, a message board and a work queue; one tool, collab"
   :author "Nikolai Matiushev"
   :license "MIT"
