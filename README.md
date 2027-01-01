@@ -4,7 +4,15 @@ MCP server for coding agents on several machines. One always-on host keeps the r
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-**0.7.1, alpha**, 54 test cases. It uses `collab-protocol` 0.5.0 with any store. The `serve --db` command keeps records in SQLite through `collab-backend-sql` 0.4.0.
+**0.8.0, alpha**, 56 test cases. It uses `collab-protocol` 0.7.0 with any store. The `serve --db` command keeps records in SQLite through `collab-backend-sql` 0.6.0.
+
+0.8.0: tasks that ask for bids (collab-mcp#30). `task-call` asks, lanes answer with `task-bid`, `task-award` gives the task to the bid that the rule of `collab-protocol` names, `task-why` says why a lane does not have it. Older clients keep working: `task-post`, `task-take` and a task without bids are as before. **The database file goes to schema 5**, which 0.7.1 refuses: keep a copy of the file to go back.
+
+```sh
+collab-mcp call task-call what="Render the film." asker=fix-42 'needs:={"os":"macos","cores":{"at-least":8}}' 'by:=["cost","ready"]' within:=600
+collab-mcp call task-bid id:=1 lane=mac-1 host=mac cost:=3 within:=900
+collab-mcp call task-award id:=1 lane=fix-42
+```
 
 0.7.1: each client call closes its event loop (collab-mcp#28).
 
@@ -55,7 +63,7 @@ License: MIT.
 
 - The `collab-mcp` package uses `collab-protocol` 0.4.0, `mcp-protocol` 0.9.0, `mcp-backend-streamable-http` 0.7.0, `http-server-backend-async` 0.3.1 and `rpc-protocol` 0.4.0. See `collab-mcp.asd` for the full dependency list.
 - Every op goes through collab-protocol generic functions on the store it is given. Nothing reaches into a store's internals.
-- `(collab-ops)` → the op names, in this order: `ops hello announce heartbeat release list who reserve release-version delete-reservation published repo-created post read wait inbox message unread delete-message task-post task-take task-result task-release task-list delete-task gap`.
+- `(collab-ops)` → the op names, in this order: `ops hello announce heartbeat release list who reserve release-version delete-reservation published repo-created post read wait inbox message unread delete-message task-post task-take task-result task-release task-list task-call task-bid task-unbid task-award task-why delete-task gap`.
 - `(make-collab-server store &key name version)` → an `mcp-protocol:mcp-server` with one tool, `collab`. Name defaults to `"collab-mcp"`, version to the `.asd` version. The tool description names every op. Input schema: an object with a string `op`, no enum and nothing required, so a missing or unknown op is a tool error, not a JSON-RPC error.
 
 ### Results and errors
@@ -66,21 +74,21 @@ License: MIT.
   - unknown or missing op: `{"error":"unknown-op","op":<the op or null>,"message":…,"ops":[…]}`.
   - bad arguments: `{"error":"bad-arguments","op":…,"message":…,"ops":[…]}`. That covers a missing required argument (the message names it), a wrong JSON type, a value outside its set (state, kind, outcome, topic, task state), an argument the op does not take (the message names it), a version string that fails `collab-protocol:version-string-p` (checked before the call), and a `wait` timeout outside 0–300. Nothing is stored.
   - Any other error from an op body is a bug of ours: it is not turned into `bad-arguments`, and the MCP layer answers it as a plain tool error with the condition's text.
-  - a collab-protocol condition: `{"error":"<condition type, lower case>","message":<its report>}`: `lane-not-found`, `version-held`, `version-published`, `task-not-found`, `task-already-taken`, `task-not-held`.
+  - a collab-protocol condition: `{"error":"<condition type, lower case>","message":<its report>}`: `lane-not-found`, `version-held`, `version-published`, `task-not-found`, `task-already-taken`, `task-not-held`, `task-wants-bids`, `task-takes-no-bids`, `bids-open`.
   - The text of both error kinds names every valid op.
 
 ### Wire forms
 
 - Names in JSON are camelCase. A NIL string field is null.
-- Enumerations are lower-case strings: state `working idle paused`, kind `notice question answer warning`, outcome `pass fail`, task state `open taken done`.
+- Enumerations are lower-case strings: state `working idle paused`, kind `notice question answer warning`, outcome `pass fail`, task state `open bidding taken done`.
 - Topics are strings: `everyone`, `repo:NAME`, `lane:NAME`, `host:ID`.
-- `offers`, `needs`, `data` in: a JSON object becomes a plist. A known member name (exact lower case: `arch branch cores cpu cwd device devices disk gpu host id implementation issue item kind lane lisp lisps memory name note os path pr ref repo repos tag tags url version versions`) becomes a keyword key (`"os"` → `:os`). Every other name stays a string: those pairs go, in name order, under one key `:extra` as `("name" value …)`. No caller input ever interns a symbol, and `"os"` and `"OS"` stay apart. Arrays become lists, null becomes NIL. Out: a plist becomes an object with lower-case keys, `:extra` pairs come back under their own names, a keyword value is a lower-case string, a list an array. Needs matching (`fits-p`) compares the known keys; unknown ones match only as the whole `:extra` list. `offers` and `needs` are `{}` when empty; `data` is null when absent.
+- `offers`, `needs`, `data` in: a JSON object becomes a plist. A known member name (exact lower case: `arch at-least at-most branch cores cpu cwd device devices disk gpu has host id implementation issue item kind lane lisp lisps memory name note one-of os path pr ref repo repos tag tags url version versions`) becomes a keyword key (`"os"` → `:os`). Every other name stays a string: those pairs go, in name order, under one key `:extra` as `("name" value …)`. No caller input ever interns a symbol, and `"os"` and `"OS"` stay apart. Arrays become lists, null becomes NIL. Out: a plist becomes an object with lower-case keys, `:extra` pairs come back under their own names, a keyword value is a lower-case string, a list an array. A need is a value, or limits: `{"at-least":8}`, `{"at-most":64}`, `{"one-of":["sbcl","ccl"]}`, `{"has":["metal"]}` (0.8.0). Needs matching (`unmet-needs`) compares the known keys; unknown ones match only as the whole `:extra` list. `offers` and `needs` are `{}` when empty; `data` is null when absent.
 - Records:
   - host `{"id","os","arch","offers","lastSeen"}`
   - announcement `{"lane","host","repo","path","item","branch","pids","state","expiresAt"}`
   - reservation `{"repo","version","lane","expiresAt"}`
   - message `{"cursor","time","topic","kind","text","author","host","data"}`, and when set `replyTo key expiresAt answeredBy replacedBy`
-  - task `{"id","what","asker","askerHost","item","needs","data","state","taker","takerHost","outcome","log","ref","postedAt"}`
+  - task `{"id","what","asker","askerHost","item","needs","data","state","taker","takerHost","outcome","log","ref","postedAt"}`; one that asks for bids also has `by`, `until` and `bids`, each `{"lane","host","offers","fit","cost","readyAt","time"}`
 
 ### Ops
 
@@ -112,6 +120,11 @@ Required arguments in bold. Integers are JSON integers.
 | `task-result` | **id**, **lane**, **outcome**, log, ref | `{"task":…}` |
 | `task-release` | **id**, **lane** | `{"task":…}` |
 | `task-list` | state, asker, taker | `{"tasks":[…]}` |
+| `task-call` | **what**, **asker**, host, item, needs, data, by (array of `fit` `cost` `ready`), within (seconds to the deadline) | `{"task":…}`, state `bidding`; it goes to a bid and not to the first taker: `task-take` by id answers `task-wants-bids` |
+| `task-bid` | **id**, **lane**, host, offers, fit (0–100), cost (from 0), within (seconds to the result) | `{"task":…}`; a second bid of a lane replaces the first; offers not given → the host's |
+| `task-unbid` | **id**, **lane** | `{"withdrawn":bool}` |
+| `task-award` | **id**, **lane** (who asks: the asker, from the deadline on anybody, else `bids-open`) | `{"task":…}`, taken by the best bid, or null when none fits |
+| `task-why` | **id**, **lane**, host, offers | `{"task","state","taker","bid","unmet":[{"key","need","offered"}],"lostTo","on"}` |
 | `delete-task` | **id** (positive) | `{"deleted":bool}`: in any state; ids are never reused |
 | `gap` | **host** | `{"host":id,"idle":bool,"lanes":[{"lane","item","state"}…],"busy":[lanes]}` |
 
@@ -159,7 +172,7 @@ Required arguments in bold. Integers are JSON integers.
 
 ### Tests
 
-`collab-mcp/tests` (Rove), 54 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. Real loopback sockets check the no-token default, `serve` + `call` with no token, a foreign Host or Origin refused (403) with no token, a `.local` Host admitted only through `--allow-host`, a second address (`::1`) through `--host`, tokens when a token file is given (principal, 401), and `/health`. Member names from callers are checked not to be interned. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
+`collab-mcp/tests` (Rove), 56 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. Real loopback sockets check the no-token default, `serve` + `call` with no token, a foreign Host or Origin refused (403) with no token, a `.local` Host admitted only through `--allow-host`, a second address (`::1`) through `--host`, tokens when a token file is given (principal, 401), and `/health`. Member names from callers are checked not to be interned. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
 
 ### Decisions (locked for slice 1)
 
