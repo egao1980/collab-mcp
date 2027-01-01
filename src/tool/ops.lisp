@@ -97,13 +97,22 @@ arguments only, for PICK. STORE is the store."
       (:state (one-of '(:working :idle :paused)))
       (:kind (one-of '(:notice :question :answer :warning)))
       (:outcome (one-of '(:pass :fail)))
-      (:task-state (one-of '(:open :taken :done)))
+      (:task-state (one-of '(:open :bidding :taken :done)))
       (:topic (or (topic-value value)
                   (bad "a topic: everyone, repo:NAME, lane:NAME or host:ID")))
       (:topics (if (and (vectorp value) (not (stringp value)) (every #'topic-value value))
                    (map 'list #'topic-value value)
                    (bad "an array of topics: everyone, repo:NAME, lane:NAME or host:ID")))
-      (:timeout (if (typep value '(real 0 300)) value (bad "a number of seconds from 0 to 300"))))))
+      (:timeout (if (typep value '(real 0 300)) value (bad "a number of seconds from 0 to 300")))
+      (:amount (if (typep value '(real 0)) value (bad "a number from 0")))
+      (:fit (if (typep value '(integer 0 100)) value (bad "an integer from 0 to 100")))
+      (:criteria (let ((by (and (vectorp value)
+                                (map 'list (lambda (name)
+                                             (and (stringp name) (enum-value name '(:fit :cost :ready))))
+                                     value))))
+                   (if (and by (notany #'null by) (equal by (remove-duplicates by)))
+                       by
+                       (bad "an array of fit, cost and ready, each at most once")))))))
 
 (defun decode-arguments (op arguments)
   "The plist of OP's given ARGUMENTS (a JSON object or NIL), decoded. Refuses a
@@ -302,6 +311,34 @@ the body is a bug and is not mapped to BAD-ARGUMENTS."
   (obj "tasks"
        (json-list #'task-json
                   (apply #'collab-protocol:list-tasks store (pick args :state :asker :taker)))))
+
+(define-op "task-call" ((what :string :required) (asker :string :required)
+                        (host :string) (item :string) (needs :object) (data :object)
+                        (by :criteria) (within :amount))
+  (obj "task"
+       (task-json
+        (apply #'collab-protocol:call-for-bids store what asker
+               (pick args :host :item :needs :data :by :within)))))
+
+(define-op "task-bid" ((id :positive :required) (lane :string :required)
+                       (host :string) (offers :object)
+                       (fit :fit) (cost :amount) (within :amount))
+  (obj "task"
+       (task-json
+        (apply #'collab-protocol:place-bid store id lane
+               (pick args :host :offers :fit :cost :within)))))
+
+(define-op "task-unbid" ((id :positive :required) (lane :string :required))
+  (obj "withdrawn" (collab-protocol:withdraw-bid store id lane)))
+
+(define-op "task-award" ((id :positive :required) (lane :string :required))
+  ;; lane asks; the rule of the protocol decides who gets it
+  (let ((task (collab-protocol:award-task store id lane)))
+    (obj "task" (if task (task-json task) :null))))
+
+(define-op "task-why" ((id :positive :required) (lane :string :required)
+                       (host :string) (offers :object))
+  (why-json (apply #'collab-protocol:explain-task store id lane (pick args :host :offers))))
 
 (define-op "delete-task" ((id :positive :required))
   ;; any state; ids are never reused

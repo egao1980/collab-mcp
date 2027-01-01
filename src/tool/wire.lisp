@@ -49,9 +49,9 @@
 ;;; list, null NIL. Out: the reverse; a keyword value is a lower-case string.
 
 (defparameter +known-keys+
-  '(:arch :branch :cores :cpu :cwd :device :devices :disk :gpu :host :id :implementation
-    :issue :item :kind :lane :lisp :lisps :memory :name :note :os :path :pr :ref :repo
-    :repos :tag :tags :url :version :versions)
+  '(:arch :at-least :at-most :branch :cores :cpu :cwd :device :devices :disk :gpu :has :host
+    :id :implementation :issue :item :kind :lane :lisp :lisps :memory :name :note :one-of :os
+    :path :pr :ref :repo :repos :tag :tags :url :version :versions)
   "Object member names that become keyword keys. Not :EXTRA.")
 
 (defun known-key (name)
@@ -155,21 +155,55 @@
             do (setf (gethash name object) value))
     object))
 
+(defun number-json (x)
+  "X, or :NULL for NIL. JSON has no ratios."
+  (if (typep x 'ratio) (float x 1d0) (nullable x)))
+
+(defun bid-json (bid)
+  (obj "lane" (collab-protocol:bid-lane bid)
+       "host" (nullable (collab-protocol:bid-host bid))
+       "offers" (plist-json (collab-protocol:bid-offers bid))
+       "fit" (nullable (collab-protocol:bid-fit bid))
+       "cost" (number-json (collab-protocol:bid-cost bid))
+       "readyAt" (number-json (collab-protocol:bid-ready-at bid))
+       "time" (collab-protocol:bid-time bid)))
+
 (defun task-json (task)
-  (obj "id" (collab-protocol:task-id task)
-       "what" (collab-protocol:task-what task)
-       "asker" (collab-protocol:task-asker task)
-       "askerHost" (nullable (collab-protocol:task-asker-host task))
-       "item" (nullable (collab-protocol:task-item task))
-       "needs" (plist-json (collab-protocol:task-needs task))
-       "data" (data-json (collab-protocol:task-data task))
-       "state" (enum-json (collab-protocol:task-state task))
-       "taker" (nullable (collab-protocol:task-taker task))
-       "takerHost" (nullable (collab-protocol:task-taker-host task))
-       "outcome" (enum-json (collab-protocol:task-outcome task))
-       "log" (nullable (collab-protocol:task-log task))
-       "ref" (nullable (collab-protocol:task-ref task))
-       "postedAt" (collab-protocol:task-posted-at task)))
+  (let ((object (obj "id" (collab-protocol:task-id task)
+                     "what" (collab-protocol:task-what task)
+                     "asker" (collab-protocol:task-asker task)
+                     "askerHost" (nullable (collab-protocol:task-asker-host task))
+                     "item" (nullable (collab-protocol:task-item task))
+                     "needs" (plist-json (collab-protocol:task-needs task))
+                     "data" (data-json (collab-protocol:task-data task))
+                     "state" (enum-json (collab-protocol:task-state task))
+                     "taker" (nullable (collab-protocol:task-taker task))
+                     "takerHost" (nullable (collab-protocol:task-taker-host task))
+                     "outcome" (enum-json (collab-protocol:task-outcome task))
+                     "log" (nullable (collab-protocol:task-log task))
+                     "ref" (nullable (collab-protocol:task-ref task))
+                     "postedAt" (collab-protocol:task-posted-at task)))
+        (call (collab-protocol:task-call task)))
+    ;; a task for the first taker has the members it always had
+    (when call
+      (setf (gethash "by" object) (json-list #'enum-json (getf call :by))
+            (gethash "until" object) (number-json (getf call :until))
+            (gethash "bids" object) (json-list #'bid-json (collab-protocol:task-bids task))))
+    object))
+
+(defun why-json (why)
+  "The plist of EXPLAIN-TASK."
+  (obj "task" (getf why :task)
+       "state" (enum-json (getf why :state))
+       "taker" (nullable (getf why :taker))
+       "bid" (getf why :bid)
+       "unmet" (json-list (lambda (unmet)
+                            (destructuring-bind (&key key need (offered :null)) unmet
+                              (obj "key" (enum-json key) "need" (plain-json need)
+                                   "offered" (if (eq offered :null) offered (plain-json offered)))))
+                          (getf why :unmet))
+       "lostTo" (nullable (getf why :lost-to))
+       "on" (enum-json (getf why :on))))
 
 (defun json-list (function items)
   "ITEMS through FUNCTION, as a JSON array."

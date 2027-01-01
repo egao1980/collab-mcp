@@ -1,11 +1,11 @@
 (defsystem "collab-mcp"
-  :version "0.7.1"
+  :version "0.8.0"
   :description "MCP server for agents on several machines: presence, version reservations, a message board and a work queue; one tool, collab"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ((:version "collab-protocol" "0.5.0")
+  :depends-on ((:version "collab-protocol" "0.7.0")
                "collab-mcp/tool"
-               (:version "collab-backend-sql" "0.4.0")
+               (:version "collab-backend-sql" "0.6.0")
                (:version "mcp-protocol" "0.9.0")
                (:version "mcp-backend-streamable-http" "0.7.0")
                (:version "http-server-backend-async" "0.3.1")
@@ -45,7 +45,7 @@
 ;; The tool alone, to mount on another MCP server: no HTTP server, SQL or CLI.
 (defsystem "collab-mcp/tool"
   :description "The collab MCP tool over any collab-protocol store"
-  :depends-on ((:version "collab-protocol" "0.5.0")
+  :depends-on ((:version "collab-protocol" "0.7.0")
                (:version "mcp-protocol" "0.9.0")
                ;; both already under mcp-protocol: the result text, the caller's principal
                (:version "json-protocol" "0.20.0")
@@ -62,7 +62,7 @@
 (defsystem "collab-mcp/tests"
   :depends-on ("collab-mcp"
                "collab-mcp/tool"
-               (:version "collab-protocol" "0.5.0")
+               (:version "collab-protocol" "0.7.0")
                (:version "mcp-protocol" "0.9.0")
                (:version "rpc-backend-inprocess" "0.1.0")
                (:version "mcp-backend-streamable-http" "0.7.0")
@@ -85,6 +85,7 @@
                (:file "board-test")
                (:file "inbox-test")
                (:file "queue-test")
+               (:file "bid-test")
                (:file "gap-test")
                (:file "http-test")
                (:file "cli-test")
