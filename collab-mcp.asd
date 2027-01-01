@@ -1,9 +1,10 @@
 (defsystem "collab-mcp"
-  :version "0.6.0"
+  :version "0.7.0"
   :description "MCP server for agents on several machines: presence, version reservations, a message board and a work queue; one tool, collab"
   :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ((:version "collab-protocol" "0.5.0")
+               "collab-mcp/tool"
                (:version "collab-backend-sql" "0.4.0")
                (:version "mcp-protocol" "0.9.0")
                (:version "mcp-backend-streamable-http" "0.7.0")
@@ -36,17 +37,31 @@
   :serial t
   :components ((:file "package")
                (:file "conditions")
-               (:file "wire")
-               (:file "reading")
-               (:file "ops")
-               (:file "tool")
                (:file "tokens")
                (:file "server")
                (:file "cli"))
   :in-order-to ((test-op (test-op "collab-mcp/tests"))))
 
+;; The tool alone, to mount on another MCP server: no HTTP server, SQL or CLI.
+(defsystem "collab-mcp/tool"
+  :description "The collab MCP tool over any collab-protocol store"
+  :depends-on ((:version "collab-protocol" "0.5.0")
+               (:version "mcp-protocol" "0.9.0")
+               ;; both already under mcp-protocol: the result text, the caller's principal
+               (:version "json-protocol" "0.20.0")
+               (:version "rpc-protocol" "0.4.0"))
+  :pathname "src/tool"
+  :serial t
+  :components ((:file "package")
+               (:file "conditions")
+               (:file "wire")
+               (:file "reading")
+               (:file "ops")
+               (:file "tool")))
+
 (defsystem "collab-mcp/tests"
   :depends-on ("collab-mcp"
+               "collab-mcp/tool"
                (:version "collab-protocol" "0.5.0")
                (:version "mcp-protocol" "0.9.0")
                (:version "rpc-backend-inprocess" "0.1.0")
@@ -76,7 +91,8 @@
                (:file "client-test")
                (:file "lan-test")
                (:file "wire-test")
-               (:file "delete-test"))
+               (:file "delete-test")
+               (:file "mount-test"))
   :perform (test-op (o c)
                     (unless (symbol-call :rove :run c)
                       (error "Tests failed: ~A" (component-name c)))))

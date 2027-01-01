@@ -1,5 +1,6 @@
 (defpackage #:collab-mcp
   (:use #:cl)
+  (:import-from #:collab-mcp/tool #:collab-ops #:collab-mcp-error)
   (:documentation "MCP server over collab-protocol: one tool, collab, with an op
 argument. Keeps records for agents on several machines; never runs a task.")
   (:export

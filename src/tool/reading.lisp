@@ -1,4 +1,4 @@
-(in-package #:collab-mcp)
+(in-package #:collab-mcp/tool)
 
 ;;; A reading of the board as text for an agent: a few short lines. What a message says is
 ;;; quoted, cut and cleaned, so that it cannot pass for anything but a quoted message.
