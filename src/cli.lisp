@@ -212,7 +212,9 @@ CLOSE-STORE."
            (unwind-protect
                 (let ((server (apply #'start-server store
                                      :tokens tokens :state-dir dir
-                                     (pick options :hosts :port :allow-hosts))))
+                                     (loop for (key value) on options by #'cddr
+                                           when (member key '(:hosts :port :allow-hosts))
+                                             append (list key value)))))
                   (note log "collab-mcp ~A: up on ~A, pid ~A, store ~A" *version*
                         (collab-server-url server) (sysinfo-protocol:current-pid)
                         (or (getf options :db) "in memory"))

@@ -1,5 +1,18 @@
 (in-package #:collab-mcp)
 
+(defparameter *version* #.(asdf:component-version (asdf:find-system "collab-mcp"))
+  "collab-mcp's version, from the .asd at build time.")
+
+(defun make-collab-server (store &key (name "collab-mcp") (version *version*))
+  "An MCP server with one tool, collab, over STORE (any collab-protocol store)."
+  (check-type name string)
+  (check-type version string)
+  (let ((server (make-instance 'mcp-protocol:mcp-server :name name :version version)))
+    (mcp-protocol:register-tool
+     server
+     (collab-mcp/tool:make-collab-tool store :server-name name :server-version version))
+    server))
+
 ;;; The HTTP server: the collab tool over streamable HTTP at /mcp with bearer
 ;;; tokens, GET /health without one, and state files for status / stop.
 

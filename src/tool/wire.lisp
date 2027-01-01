@@ -1,4 +1,4 @@
-(in-package #:collab-mcp)
+(in-package #:collab-mcp/tool)
 
 ;;; Lisp <-> JSON data, in json-protocol's mapping: objects are EQUAL hash
 ;;; tables with string keys, arrays vectors, :NULL null, T / NIL true / false.

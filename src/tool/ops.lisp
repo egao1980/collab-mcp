@@ -1,4 +1,4 @@
-(in-package #:collab-mcp)
+(in-package #:collab-mcp/tool)
 
 ;;; The op catalog. Each op is one DEFINE-OP: its name, its arguments (name,
 ;;; type, :required) and a body. RUN-OP reads and checks every argument before
@@ -8,10 +8,10 @@
   "collab-mcp's version, from the .asd at build time.")
 
 (defvar *server-name* "collab-mcp"
-  "The name HELLO reports: the MCP server's, bound for each call.")
+  "The name HELLO reports: MAKE-COLLAB-TOOL's, bound for each call.")
 
 (defvar *server-version* *version*
-  "The version HELLO reports: the MCP server's, bound for each call.")
+  "The version HELLO reports: MAKE-COLLAB-TOOL's, bound for each call.")
 
 (defstruct (op (:constructor make-op (name arguments function)))
   (name "" :type string)

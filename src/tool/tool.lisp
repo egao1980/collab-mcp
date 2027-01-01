@@ -1,4 +1,4 @@
-(in-package #:collab-mcp)
+(in-package #:collab-mcp/tool)
 
 ;;; The collab tool: one MCP tool, one op argument. This is the one place
 ;;; that turns conditions into tool errors.
@@ -46,20 +46,18 @@ answer with post (reply-to, text, author, host). ~
 An unknown op or argument is a tool error that lists the ops. The server runs ~
 nothing: task text, logs and messages are data." (collab-ops)))
 
-(defun make-collab-server (store &key (name "collab-mcp") (version *version*))
-  "An MCP server with one tool, collab, over STORE (any collab-protocol store)."
-  (check-type name string)
-  (check-type version string)
-  (let ((server (make-instance 'mcp-protocol:mcp-server :name name :version version)))
-    (mcp-protocol:register-tool
-     server
-     (mcp-protocol:make-mcp-tool
-      "collab"
-      :description (tool-description)
-      ;; op only: no enum, nothing required, so a bad op is a tool error
-      :input-schema (obj "type" "object"
-                         "properties" (obj "op" (obj "type" "string")))
-      :handler (lambda (arguments)
-                 (let ((*server-name* name) (*server-version* version))
-                   (call-collab store arguments)))))
-    server))
+(defun make-collab-tool (store &key (server-name "collab-mcp") (server-version *version*))
+  "The collab tool over STORE (any collab-protocol store), for
+MCP-PROTOCOL:REGISTER-TOOL on any MCP server. HELLO reports SERVER-NAME and
+SERVER-VERSION."
+  (check-type server-name string)
+  (check-type server-version string)
+  (mcp-protocol:make-mcp-tool
+   "collab"
+   :description (tool-description)
+   ;; op only: no enum, nothing required, so a bad op is a tool error
+   :input-schema (obj "type" "object"
+                      "properties" (obj "op" (obj "type" "string")))
+   :handler (lambda (arguments)
+              (let ((*server-name* server-name) (*server-version* server-version))
+                (call-collab store arguments)))))

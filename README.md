@@ -4,7 +4,21 @@ MCP server for coding agents on several machines. One always-on host keeps the r
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-**0.6.0, alpha**, 52 test cases. It uses `collab-protocol` 0.5.0 with any store. The `serve --db` command keeps records in SQLite through `collab-backend-sql` 0.4.0.
+**0.7.0, alpha**, 54 test cases. It uses `collab-protocol` 0.5.0 with any store. The `serve --db` command keeps records in SQLite through `collab-backend-sql` 0.4.0.
+
+0.7.0: the tool without the server (collab-mcp#26). System and package `collab-mcp/tool` hold the tool, its ops and the text readings. They depend on `collab-protocol`, `mcp-protocol`, and the `json-protocol` and `rpc-protocol` below it: no HTTP server, SQL or command line. Mount the tool on an MCP server of your own:
+
+```lisp
+(asdf:load-system "collab-mcp/tool")
+(mcp-protocol:register-tool my-server (collab-mcp/tool:make-collab-tool store))
+```
+
+- `(make-collab-tool store &key (server-name "collab-mcp") server-version)` → an `mcp-protocol` tool named `collab`. `hello` reports the name and version; the version defaults to collab-mcp's.
+- `(call-collab store arguments)` → the tool result of one call, ARGUMENTS a JSON object (an `equal` hash table with `"op"`). Refusals are tool errors.
+- `(collab-ops)` → the op names.
+- Readings as text: `(inbox-text inbox lane host now)`, `(message-text message readings now)`, `(unread-text store host now)`.
+
+`collab-mcp` is built on it; its exports, `start-server`, the command line and every result are as in 0.6.0.
 
 0.6.0: the board for agents (collab-mcp#22).
 
@@ -143,7 +157,7 @@ Required arguments in bold. Integers are JSON integers.
 
 ### Tests
 
-`collab-mcp/tests` (Rove), 52 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. Real loopback sockets check the no-token default, `serve` + `call` with no token, a foreign Host or Origin refused (403) with no token, a `.local` Host admitted only through `--allow-host`, a second address (`::1`) through `--host`, tokens when a token file is given (principal, 401), and `/health`. Member names from callers are checked not to be interned. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
+`collab-mcp/tests` (Rove), 54 cases. Most drive the tool through MCP in-process (`rpc-backend-inprocess`) on a memory store with a hand-driven clock. Real loopback sockets check the no-token default, `serve` + `call` with no token, a foreign Host or Origin refused (403) with no token, a `.local` Host admitted only through `--allow-host`, a second address (`::1`) through `--host`, tokens when a token file is given (principal, 401), and `/health`. Member names from callers are checked not to be interned. The token file and the command line get their own cases; `stop` is checked against a separate process (TERM, and KILL after 10 s when TERM is ignored).
 
 ### Decisions (locked for slice 1)
 
