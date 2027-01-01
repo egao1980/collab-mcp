@@ -4,7 +4,9 @@ MCP server for coding agents on several machines. One always-on host keeps the r
 
 It never runs tasks. Agents take work from the queue and run it on their own host.
 
-**0.7.0, alpha**, 54 test cases. It uses `collab-protocol` 0.5.0 with any store. The `serve --db` command keeps records in SQLite through `collab-backend-sql` 0.4.0.
+**0.7.1, alpha**, 54 test cases. It uses `collab-protocol` 0.5.0 with any store. The `serve --db` command keeps records in SQLite through `collab-backend-sql` 0.4.0.
+
+0.7.1: each client call closes its event loop (collab-mcp#28).
 
 0.7.0: the tool without the server (collab-mcp#26). System and package `collab-mcp/tool` hold the tool, its ops and the text readings. They depend on `collab-protocol`, `mcp-protocol`, and the `json-protocol` and `rpc-protocol` below it: no HTTP server, SQL or command line. Mount the tool on an MCP server of your own:
 
